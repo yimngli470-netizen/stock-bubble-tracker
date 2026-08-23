@@ -164,6 +164,22 @@ def init_tables():
         """
         ALTER TABLE track_crypto ADD COLUMN IF NOT EXISTS ma_n INTEGER
         """,
+        # Ledger of regime crossings we have already emailed about. The worker
+        # re-upserts ~13 months of crypto rows every 30 minutes, so without this
+        # every run would re-send the same alerts. PK (asset, date) makes the
+        # claim atomic: INSERT .. ON CONFLICT DO NOTHING wins exactly once.
+        # `seeded` marks crossings recorded WITHOUT sending — used on first
+        # install so historical crossings don't all fire at once.
+        """
+        CREATE TABLE IF NOT EXISTS crypto_signal_alerts (
+            asset TEXT NOT NULL,
+            date DATE NOT NULL,
+            regime TEXT,
+            notified_at TIMESTAMPTZ DEFAULT NOW(),
+            seeded BOOLEAN DEFAULT FALSE,
+            PRIMARY KEY (asset, date)
+        )
+        """,
     ]
 
     with get_conn() as conn:

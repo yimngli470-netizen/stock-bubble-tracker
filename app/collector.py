@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import logging
 import math
+import os
 import re
 from datetime import date, datetime, timedelta, timezone
 
@@ -11,7 +12,8 @@ import pandas_datareader.data as web
 import requests
 import yfinance as yf
 
-from app.db import get_conn, init_tables
+from app import notify
+from app.db import fetch_all, get_conn, init_tables
 
 LOGGER = logging.getLogger(__name__)
 
@@ -990,6 +992,95 @@ def run_crypto(run_date: datetime | None = None) -> None:
             conn.commit()
         LOGGER.info("Upserted %d crypto rows for %s using MA%d (latest: %s %s)",
                     len(rows), asset, ma_n, rows[-1][0], rows[-1][7])
+
+    notify_crypto_signals()
+
+
+# Only alert on crossings this recent. A wider re-backfill (or restoring a DB
+# onto a fresh box) can surface old crossings; those are history, not signals.
+CRYPTO_ALERT_MAX_AGE_DAYS = int(os.getenv("CRYPTO_ALERT_MAX_AGE_DAYS", "4"))
+
+_CROSSINGS_SQL = """
+    WITH r AS (
+        SELECT asset, date, regime, close, ma_value, ma_n, deviation_pct,
+               vol_20_pct, overlay_weight_pct,
+               LAG(regime) OVER (PARTITION BY asset ORDER BY date) AS prev
+        FROM track_crypto
+    )
+    SELECT * FROM r WHERE prev IS NOT NULL AND prev <> regime
+"""
+
+
+def _seed_alert_ledger() -> None:
+    """First install: record existing crossings as already-handled, silently.
+
+    Without this, switching notifications on would email about every historical
+    regime change at once.
+    """
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT COUNT(*) FROM crypto_signal_alerts")
+            if cur.fetchone()[0]:
+                return
+            cur.execute(
+                f"INSERT INTO crypto_signal_alerts (asset, date, regime, seeded) "
+                f"SELECT asset, date, regime, TRUE FROM ({_CROSSINGS_SQL}) c "
+                f"ON CONFLICT DO NOTHING"
+            )
+            seeded = cur.rowcount
+        conn.commit()
+    if seeded:
+        LOGGER.info("Seeded %d historical crypto crossings as already-notified", seeded)
+
+
+def notify_crypto_signals() -> None:
+    """Email any regime crossing we have not already sent.
+
+    Ordering matters: we CLAIM the row first (atomic insert), then send. If the
+    send fails we release the claim so the next run retries — the alternative
+    (send first, record after) drops the alert entirely on a crash between the
+    two, which is the worse failure for a signal you act on.
+    """
+    try:
+        _seed_alert_ledger()
+        cutoff = datetime.now(timezone.utc).date() - timedelta(days=CRYPTO_ALERT_MAX_AGE_DAYS)
+        pending = fetch_all(
+            f"SELECT * FROM ({_CROSSINGS_SQL}) c "
+            f"WHERE c.date >= %s "
+            f"  AND NOT EXISTS (SELECT 1 FROM crypto_signal_alerts a "
+            f"                  WHERE a.asset = c.asset AND a.date = c.date) "
+            f"ORDER BY c.date",
+            (cutoff,),
+        )
+        for row in pending:
+            with get_conn() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "INSERT INTO crypto_signal_alerts (asset, date, regime) "
+                        "VALUES (%s, %s, %s) ON CONFLICT DO NOTHING",
+                        (row["asset"], row["date"], row["regime"]),
+                    )
+                    claimed = cur.rowcount == 1
+                conn.commit()
+            if not claimed:
+                continue                      # another run got there first
+            subject, body = notify.format_signal(row)
+            if notify.publish(subject, body):
+                LOGGER.info("Alerted %s %s %s -> %s",
+                            row["asset"], row["date"], row["prev"], row["regime"])
+            else:
+                with get_conn() as conn:
+                    with conn.cursor() as cur:
+                        cur.execute(
+                            "DELETE FROM crypto_signal_alerts WHERE asset = %s AND date = %s",
+                            (row["asset"], row["date"]),
+                        )
+                    conn.commit()
+                LOGGER.warning("Alert send failed for %s %s — will retry next run",
+                               row["asset"], row["date"])
+    except Exception:
+        # Notification problems must never take down collection.
+        LOGGER.exception("Crypto signal notification step failed")
 
 
 def run_all(run_date: datetime | None = None) -> None:

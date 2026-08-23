@@ -61,6 +61,11 @@ services:
       SCHEDULE_TZ: America/Los_Angeles
       SCHEDULE_HOUR: "13"
       SCHEDULE_MINUTE: "0"
+      # Crypto regime-change email alerts. Credentials come from the EC2
+      # instance role (bubble-tracker-ssm), so no keys live on the box.
+      # Unset locally => notifications are disabled, not broken.
+      SNS_TOPIC_ARN: ${SNS_TOPIC_ARN:-}
+      AWS_REGION: us-east-2
     depends_on:
       db:
         condition: service_healthy
