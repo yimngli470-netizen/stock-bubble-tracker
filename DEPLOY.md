@@ -103,3 +103,58 @@ docker compose -f docker-compose.prod.yml start api worker
 
 The worker's startup backfill only covers `BACKFILL_DAYS` (default 7), so a fresh
 instance without a restore starts with a week of data and empty history charts.
+
+## Crypto signal email alerts
+
+An email goes out whenever the completed UTC daily close crosses an asset's slow
+MA (BTC 120, ETH 130). `run_crypto` already evaluates only completed UTC bars and
+the worker runs every 30 minutes, so a crossing is detected within ~30 min of the
+UTC day closing — comfortably inside the ~1 day of execution slack the strategy
+research allows.
+
+| | |
+|---|---|
+| Topic | `arn:aws:sns:us-east-2:924399325393:bubble-tracker-signals` |
+| Subscriber | yimngli470@gmail.com (email) |
+| Permission | inline policy `sns-publish-signals` on role `bubble-tracker-ssm` |
+| Config | `SNS_TOPIC_ARN` in `/opt/bubble/.env`; unset ⇒ alerts disabled, not broken |
+
+**The subscription must be confirmed once** — AWS sends a "Subscription
+Confirmation" email; nothing is delivered until the link in it is clicked.
+
+```bash
+aws sns list-subscriptions-by-topic \
+  --topic-arn arn:aws:sns:us-east-2:924399325393:bubble-tracker-signals \
+  --query 'Subscriptions[].SubscriptionArn'
+# "PendingConfirmation" => not confirmed yet
+```
+
+### Why it can't spam you
+
+- `crypto_signal_alerts` (PK `asset`+`date`) is the idempotency ledger. Without
+  it, every 30-minute run would re-alert, because `run_crypto` re-upserts 13
+  months of rows each time.
+- The ledger is **seeded** on first install: existing crossings are recorded as
+  handled *without* sending. Enabling alerts here absorbed 25 historical
+  crossings silently.
+- **Claim, then send.** The insert wins atomically, then the email goes out; a
+  failed publish deletes the claim so the next run retries. Recording after
+  sending would silently drop an alert if the process died in between.
+- `CRYPTO_ALERT_MAX_AGE_DAYS` (default 4) prevents a re-backfill, or a DB
+  restored onto a fresh box, from firing alerts about ancient crossings.
+- The whole step is wrapped in a `try/except` — a notification failure must never
+  halt data collection.
+
+### Testing delivery
+
+```bash
+docker exec bubble_worker python -c \
+  "from app import notify; print(notify.publish('test', 'hello'))"
+```
+
+To replay a specific signal, delete its ledger row (it re-fires next run, if it
+is still inside the age window):
+
+```sql
+DELETE FROM crypto_signal_alerts WHERE asset='BTC-USD' AND date='2026-08-19';
+```
