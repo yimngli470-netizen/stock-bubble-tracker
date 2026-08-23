@@ -135,13 +135,34 @@ def init_tables():
             date DATE NOT NULL,
             asset TEXT NOT NULL,
             close DOUBLE PRECISION,
-            ma_120 DOUBLE PRECISION,
+            ma_value DOUBLE PRECISION,
+            ma_n INTEGER,
             deviation_pct DOUBLE PRECISION,
             vol_20_pct DOUBLE PRECISION,
             regime TEXT,
             overlay_weight_pct DOUBLE PRECISION,
             PRIMARY KEY (date, asset)
         )
+        """,
+        # 2026-08-22: the MA length is now per-asset (BTC 120, ETH 130), so the
+        # hardcoded ma_120 column name became a lie. Rename it and record which
+        # length produced each row — a column called ma_120 holding a 130-day MA
+        # is exactly the sort of thing that hides a mis-parameterized signal.
+        """
+        DO $$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM information_schema.columns
+                       WHERE table_name = 'track_crypto' AND column_name = 'ma_120')
+            THEN
+                ALTER TABLE track_crypto RENAME COLUMN ma_120 TO ma_value;
+            END IF;
+        END $$
+        """,
+        """
+        ALTER TABLE track_crypto ADD COLUMN IF NOT EXISTS ma_value DOUBLE PRECISION
+        """,
+        """
+        ALTER TABLE track_crypto ADD COLUMN IF NOT EXISTS ma_n INTEGER
         """,
     ]
 

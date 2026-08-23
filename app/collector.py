@@ -912,14 +912,22 @@ def run_fundamentals(run_date: datetime | None = None) -> None:
 
 
 
-# --- Crypto regime (BTC/ETH MA120 trend filter + vol) --------------------------
+# --- Crypto regime (BTC/ETH slow-MA trend filter + vol) ------------------------
 # Strategy source: crypto-ta-lab walk-forward validation (2026-07-07): hold while
-# daily close > MA120, exit on cross below; optional sizing min(1, 50%/vol20).
+# the daily close is above its slow MA, exit on the cross below; optional sizing
+# min(1, 50%/vol20).
 # Full-upsert style like run_margin_debt: every live run recomputes and upserts
 # ~13 months of daily rows (crypto trades 7 days/week — its calendar is NOT the
 # NDX trading calendar, so it stays out of the per-date backfill machinery).
-CRYPTO_ASSETS = ("BTC-USD", "ETH-USD")
-CRYPTO_MA_N = 120
+#
+# 2026-08-22 — the MA length is PER-ASSET. ETH ran on MA120 only because it was
+# inherited from BTC; MA120 sits at the 17-30th percentile of ETH's own MA family
+# (the "ETH valley" the 2026-07-06 sweep had already documented). Over the blind
+# years MA130 returned Sharpe 0.98 / MDD -53% against MA120's 0.75 / -71%, and
+# beat it in 6/6 start-date windows. Keep this a dict — a single shared constant
+# is what let the mis-transfer happen in the first place.
+CRYPTO_MA_N = {"BTC-USD": 120, "ETH-USD": 130}
+CRYPTO_ASSETS = tuple(CRYPTO_MA_N)
 CRYPTO_VOL_N = 20
 CRYPTO_TARGET_VOL = 0.50
 
@@ -929,14 +937,15 @@ def run_crypto(run_date: datetime | None = None) -> None:
         return  # full-history upsert on every live run; per-date backfill unnecessary
 
     today = datetime.now().date()
-    start = today - timedelta(days=560)   # 120d MA warmup + ~13 months of chart rows
+    start = today - timedelta(days=560)   # slow-MA warmup + ~13 months of chart rows
     query = """
-        INSERT INTO track_crypto (date, asset, close, ma_120, deviation_pct,
+        INSERT INTO track_crypto (date, asset, close, ma_value, ma_n, deviation_pct,
                                   vol_20_pct, regime, overlay_weight_pct)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (date, asset) DO UPDATE
         SET close = EXCLUDED.close,
-            ma_120 = EXCLUDED.ma_120,
+            ma_value = EXCLUDED.ma_value,
+            ma_n = EXCLUDED.ma_n,
             deviation_pct = EXCLUDED.deviation_pct,
             vol_20_pct = EXCLUDED.vol_20_pct,
             regime = EXCLUDED.regime,
@@ -944,6 +953,7 @@ def run_crypto(run_date: datetime | None = None) -> None:
     """
 
     for asset in CRYPTO_ASSETS:
+        ma_n = CRYPTO_MA_N[asset]
         df = yf.Ticker(asset).history(start=start, end=today + timedelta(days=1))
         if df.empty:
             LOGGER.warning("No %s data available", asset)
@@ -957,7 +967,7 @@ def run_crypto(run_date: datetime | None = None) -> None:
         if df.empty:
             continue
         closes = df["Close"].astype(float)
-        ma = closes.rolling(window=CRYPTO_MA_N).mean()
+        ma = closes.rolling(window=ma_n).mean()
         vol = closes.pct_change().rolling(window=CRYPTO_VOL_N).std() * (365 ** 0.5)
         rows = []
         for idx in range(len(df)):
@@ -967,7 +977,7 @@ def run_crypto(run_date: datetime | None = None) -> None:
             v = float(vol.iloc[idx]) if _has_finite_values([vol.iloc[idx]]) else None
             regime = "LONG" if c > m else "CASH"
             weight = round(min(1.0, CRYPTO_TARGET_VOL / v) * 100, 1) if v else None
-            rows.append((df.index[idx].date(), asset, c, m,
+            rows.append((df.index[idx].date(), asset, c, m, ma_n,
                          round((c - m) / m * 100, 2),
                          round(v * 100, 1) if v is not None else None,
                          regime, weight))
@@ -978,8 +988,8 @@ def run_crypto(run_date: datetime | None = None) -> None:
             with conn.cursor() as cur:
                 cur.executemany(query, rows)
             conn.commit()
-        LOGGER.info("Upserted %d crypto rows for %s (latest: %s %s)",
-                    len(rows), asset, rows[-1][0], rows[-1][6])
+        LOGGER.info("Upserted %d crypto rows for %s using MA%d (latest: %s %s)",
+                    len(rows), asset, ma_n, rows[-1][0], rows[-1][7])
 
 
 def run_all(run_date: datetime | None = None) -> None:

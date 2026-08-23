@@ -646,7 +646,7 @@
         disconnect:
           "The second axis: is the price backed by earnings? Sentiment can be euphoric for good reason — this index measures how far prices have detached from the cash flows underneath.",
         crypto:
-          "BTC/ETH trend regime — hold while the daily close is above its 120-day MA, cash below (walk-forward validated). Signals execute at the next daily close; this page is the live state of that rule.",
+          "BTC/ETH trend regime — hold while the daily close is above its slow MA (BTC 120-day, ETH 130-day), cash below (walk-forward validated). Signals execute at the next daily close; this page is the live state of that rule.",
       };
       let currentPage = location.hash === "#disconnect" ? "disconnect" : (location.hash === "#crypto" ? "crypto" : "euphoria");
       const pageButtons = document.querySelectorAll("[data-page]");
@@ -749,10 +749,12 @@
           <div class="card" style="margin-bottom:16px;">
             <div class="card-head"><div class="card-title">The rule (walk-forward validated)</div></div>
             <div class="meta" style="line-height:1.6;">
-              <b>Hold while daily close &gt; MA120; move to cash on the cross below; act at the next daily close.</b>
-              Out-of-sample (blind years): BTC Sharpe 1.29 vs 0.93 buy&amp;hold (8y), ETH 0.72-0.77 vs 0.60 (6y); max drawdown roughly halved.
+              <b>Hold while daily close &gt; slow MA (BTC 120-day, ETH 130-day); move to cash on the cross below; act at the next daily close.</b>
+              Out-of-sample (blind years): BTC Sharpe 1.37 vs 0.96 buy&amp;hold (8y), ETH 0.98 vs 0.66 (6y); max drawdown roughly halved.
               It wins bear years, lags V-recoveries — hold through that. Optional sizing: weight = min(100%, 50% / 20d-vol).
-              Signals fire ~5-7×/yr per asset. Data updates once daily with the worker run. Research only — not investment advice.
+              Signals fire ~8-10×/yr per asset (~5-6 with a ±1% band around the MA). Data updates once daily with the worker run.
+              <b>Taxable-account warning:</b> every exit is a short-term gain. At a 35%/25% short/long rate this still beats holding on ETH,
+              but NOT on BTC over 2019-2026 — see the lab's findings #14b. Research only — not investment advice.
             </div>
           </div>`;
 
@@ -774,7 +776,7 @@
               </div>
               <div class="value">$${Number(row.close).toLocaleString(undefined, { maximumFractionDigits: 0 })}</div>
               <div class="meta">
-                MA120 $${Number(row.ma_120).toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                MA${row.ma_n ?? "?"} $${Number(row.ma_value).toLocaleString(undefined, { maximumFractionDigits: 0 })}
                 · distance <b style="color:${row.deviation_pct >= 0 ? "#1d8f4f" : "#c73030"};">${Number(row.deviation_pct) >= 0 ? "+" : ""}${Number(row.deviation_pct).toFixed(1)}%</b>
                 · 20d vol ${hasNumber(row.vol_20_pct) ? Number(row.vol_20_pct).toFixed(0) + "%" : "—"}
                 · overlay weight ${hasNumber(row.overlay_weight_pct) ? Number(row.overlay_weight_pct).toFixed(0) + "%" : "—"}<br>
@@ -792,7 +794,7 @@
           const rows = cryptoRange(histories[a]);
           createDualChart(`chart-crypto-${a}`, rows.map((x) => x.date),
             { label: "Close", values: rows.map((x) => Number(x.close)) },
-            { label: "MA120", values: rows.map((x) => Number(x.ma_120)) });
+            { label: `MA${latest[a]?.ma_n ?? ""}`, values: rows.map((x) => Number(x.ma_value)) });
         }
         status.textContent = `Last refresh: ${new Date().toLocaleString()}`;
       }
