@@ -435,6 +435,21 @@
       const status = document.getElementById("status");
       const rangeButtons = document.querySelectorAll("[data-range]");
       let chartInstances = {};
+
+      // --- stale-render guard -------------------------------------------------
+      // render() performs ~22 sequential fetches, so it stays in flight for
+      // seconds (much longer over the Cloudflare tunnel than on localhost).
+      // Without a guard, a tab click or the 30s timer starts a SECOND render
+      // while the first is still awaiting; both then destroy chartInstances
+      // globally and repaint, so whichever finishes LAST wins — which is how you
+      // end up on #crypto looking at euphoria charts, or at a blank canvas
+      // because a stale render tore down the charts the live one just built.
+      // Every render takes a ticket; anything that is no longer the newest
+      // ticket, or whose page changed underneath it, bails out before touching
+      // the DOM.
+      let renderSeq = 0;
+      let renderInFlight = false;
+      const isStale = (seq, page) => seq !== renderSeq || page !== currentPage;
       let selectedRange = "1m";
       const allRangeStartDate = "2026-03-13";
 
@@ -735,14 +750,17 @@
 
       const cryptoNames = { "BTC-USD": "Bitcoin", "ETH-USD": "Ethereum" };
       function cryptoRange(rows) { return selectedRange === "all" ? rows : applyRange(rows); }
-      async function renderCrypto() {
-        const latest = await (await fetch("/crypto")).json();
+      async function renderCrypto(seq, pageAtStart) {
         const assets = Object.keys(cryptoNames);
+        // Fetch in parallel — these were sequential, which over the tunnel meant
+        // three round trips of dead time and a correspondingly wider race window.
+        const [latest, ...histResults] = await Promise.all([
+          fetch("/crypto").then((r) => r.json()),
+          ...assets.map((a) => fetch(`/crypto/history/${a}`).then((r) => (r.ok ? r.json() : []))),
+        ]);
+        if (isStale(seq, pageAtStart)) return;
         const histories = {};
-        for (const a of assets) {
-          const r = await fetch(`/crypto/history/${a}`);
-          histories[a] = r.ok ? await r.json() : [];
-        }
+        assets.forEach((a, i) => { histories[a] = histResults[i]; });
         Object.keys(chartInstances).forEach((id) => { chartInstances[id].destroy(); delete chartInstances[id]; });
 
         const strategyNote = `
@@ -796,41 +814,59 @@
             { label: "Close", values: rows.map((x) => Number(x.close)) },
             { label: `MA${latest[a]?.ma_n ?? ""}`, values: rows.map((x) => Number(x.ma_value)) });
         }
-        status.textContent = `Last refresh: ${new Date().toLocaleString()}`;
+        if (!isStale(seq, pageAtStart)) status.textContent = `Last refresh: ${new Date().toLocaleString()}`;
       }
 
       async function render() {
+        const seq = ++renderSeq;
+        const pageAtStart = currentPage;
+        renderInFlight = true;
         try {
-          if (currentPage === "crypto") { await renderCrypto(); return; }
-          const r = await fetch("/latest");
+          if (currentPage === "crypto") { await renderCrypto(seq, pageAtStart); return; }
+          const [r, composite, historyRaw] = await Promise.all([
+            fetch("/latest"),
+            fetch("/composite").then((x) => x.json()),
+            fetch("/composite/history").then((x) => x.json()),
+          ]);
+          if (isStale(seq, pageAtStart)) return;
           if (!r.ok) throw new Error("API unavailable");
           const data = await r.json();
-
-          const composite = await (await fetch("/composite")).json();
-          const compositeHistory = applyRange(await (await fetch("/composite/history")).json());
+          const compositeHistory = applyRange(historyRaw);
           const signalsByKey = {};
           (composite.signals || []).forEach((s) => { signalsByKey[s.key] = s; });
           ((composite.disconnect || {}).signals || []).forEach((s) => { signalsByKey[s.key] = s; });
 
-          const deviationSeries = await fetchSeries("deviation", "deviation_pct");
-          const sentimentSeries = await fetchSeries("sentiment", "fear_greed_score");
-          const liquiditySeries = await fetchSeries("liquidity", "rrp_billions");
-          const ipoSeries = await fetchSeries("ipo_heat", "ipo_rel_dev_pct");
-          const valuationSeries = await fetchSeries("valuation", "spy_pe_deviation_pct");
-          const volatilitySeries = await fetchSeries("volatility", "vix_level");
-          const creditSeries = await fetchSeries("credit", "hy_spread_pct");
-          const hotSectorSeries = await fetchSeries("hot_sector", "dev_pct");
-          const qqqQqqeSeries = await fetchSeries("concentration", "qqq_qqqe_dev_pct");
-          const termStructureSeries = await fetchSeries("term_structure", "vix_ratio");
-          const marginDebtSeries = await fetchSeries("margin_debt", "yoy_growth_pct", { lastN: 24 });
-          const putCallSeries = await fetchSeries("put_call", "equity_pc_ratio");
+          // These 17 series are independent of each other. They used to be
+          // awaited one at a time, which is 17 serial round trips — barely
+          // noticeable on localhost, several seconds through the tunnel, and it
+          // held the render in flight long enough to collide with the next one.
           // ERP is daily — keep the smooth line; the rest are monthly/quarterly,
           // shown as stepped charts from their native-cadence history.
-          const erpSeries = await fetchSeries("fundamentals", "erp_pct");
-          const capeSeries = await fetchMetricHistory("cape_percentile", 72);
-          const multExpSeries = await fetchMetricHistory("multiple_expansion", 28);
-          const marginsSeries = await fetchMetricHistory("margins", 28);
-          const creditGapSeries = await fetchMetricHistory("credit_gap", 28);
+          const [
+            deviationSeries, sentimentSeries, liquiditySeries, ipoSeries,
+            valuationSeries, volatilitySeries, creditSeries, hotSectorSeries,
+            qqqQqqeSeries, termStructureSeries, marginDebtSeries, putCallSeries,
+            erpSeries, capeSeries, multExpSeries, marginsSeries, creditGapSeries,
+          ] = await Promise.all([
+            fetchSeries("deviation", "deviation_pct"),
+            fetchSeries("sentiment", "fear_greed_score"),
+            fetchSeries("liquidity", "rrp_billions"),
+            fetchSeries("ipo_heat", "ipo_rel_dev_pct"),
+            fetchSeries("valuation", "spy_pe_deviation_pct"),
+            fetchSeries("volatility", "vix_level"),
+            fetchSeries("credit", "hy_spread_pct"),
+            fetchSeries("hot_sector", "dev_pct"),
+            fetchSeries("concentration", "qqq_qqqe_dev_pct"),
+            fetchSeries("term_structure", "vix_ratio"),
+            fetchSeries("margin_debt", "yoy_growth_pct", { lastN: 24 }),
+            fetchSeries("put_call", "equity_pc_ratio"),
+            fetchSeries("fundamentals", "erp_pct"),
+            fetchMetricHistory("cape_percentile", 72),
+            fetchMetricHistory("multiple_expansion", 28),
+            fetchMetricHistory("margins", 28),
+            fetchMetricHistory("credit_gap", 28),
+          ]);
+          if (isStale(seq, pageAtStart)) return;
           // Actual data observation period (not today's collection date)
           const capeAsOf = asOfMonth(capeSeries);
           const multExpAsOf = asOfQuarter(multExpSeries);
@@ -1158,6 +1194,12 @@
               </div>`;
           };
 
+          // Last checkpoint before we touch the DOM. Everything above is pure
+          // fetching/derivation and is safe to throw away; everything below
+          // destroys live charts and rewrites innerHTML, which a stale render
+          // must never do.
+          if (isStale(seq, pageAtStart)) return;
+
           const visibleSections = currentPage === "euphoria"
             ? sectionOrder.filter((s) => s !== "Fundamental Disconnect")
             : ["Fundamental Disconnect"];
@@ -1203,8 +1245,13 @@
 
           status.textContent = `Last refresh: ${new Date().toLocaleString()}`;
         } catch (err) {
+          // A superseded render's failure is not the user's problem — only let
+          // the newest attempt write the error banner.
+          if (isStale(seq, pageAtStart)) return;
           console.error("render failed:", err);
           status.textContent = "Data temporarily unavailable — retrying automatically.";
+        } finally {
+          if (seq === renderSeq) renderInFlight = false;
         }
       }
 
@@ -1260,7 +1307,12 @@
       updateRangeButtons();
       updatePageButtons();
       render();
-      setInterval(render, 30000);
+      // The auto-refresh must never pre-empt an in-flight render: if the network
+      // is slow enough that a render outlives the interval, each tick would
+      // supersede the previous attempt and the page would never repaint at all.
+      // User-initiated renders (tab/range clicks) are exempt — those should
+      // always win immediately.
+      setInterval(() => { if (!renderInFlight) render(); }, 30000);
     </script>
   </body>
 </html>
