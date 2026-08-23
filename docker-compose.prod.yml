@@ -1,0 +1,78 @@
+# Production stack for the EC2 deployment (us-east-2, t4g.small, Graviton).
+# Standalone — NOT an override file, so there are no merge semantics to reason
+# about and no dependency on a recent Compose version:
+#
+#   docker compose -f docker-compose.prod.yml up -d --build
+#
+# Differences from local dev (docker-compose.yml):
+#   - Postgres port is NOT published. Dev publishes 5432 so you can psql from the
+#     laptop; on an internet-facing box that is simply an open database.
+#   - The password comes from .env (gitignored). The GitHub repo is PUBLIC, so
+#     nothing secret may live in a tracked file.
+#   - The API binds to 127.0.0.1 only. Nothing reaches it from outside except
+#     through the Cloudflare tunnel, which dials OUTBOUND — so the EC2 security
+#     group needs no inbound rules whatsoever.
+#   - cloudflared serves the dashboard on a trycloudflare.com URL.
+#     NOTE: a quick tunnel's URL is RANDOM and CHANGES on every restart. To pin
+#     it, make a named tunnel in a Cloudflare account and swap the command for:
+#         tunnel --no-autoupdate run --token <token>
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: bubble_db
+    environment:
+      POSTGRES_DB: bubble_tracker
+      POSTGRES_USER: bubble
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bubble -d bubble_tracker"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: bubble_api
+    command: uvicorn app.api:app --host 0.0.0.0 --port 8080
+    environment:
+      DATABASE_URL: postgresql://bubble:${POSTGRES_PASSWORD:?}@db:5432/bubble_tracker
+      TZ: America/Los_Angeles
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:8080"
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: bubble_worker
+    command: python -m app.worker
+    environment:
+      DATABASE_URL: postgresql://bubble:${POSTGRES_PASSWORD:?}@db:5432/bubble_tracker
+      TZ: America/Los_Angeles
+      SCHEDULE_TZ: America/Los_Angeles
+      SCHEDULE_HOUR: "13"
+      SCHEDULE_MINUTE: "0"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: bubble_tunnel
+    command: tunnel --no-autoupdate --url http://api:8080
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  pg_data:
