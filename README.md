@@ -1,92 +1,70 @@
-# Bubble Tracker (Container First)
+# Market Risk Monitor
 
-This project runs a local bubble-tracker stack with:
+A Docker-based, market-only warning system. The home screen separates short-term overheating from long-term valuation, with observation dates, collection health and email submission history. No portfolio tracking or automatic trades. Previous portfolio data remains in the local database, but its API is no longer exposed.
 
-- `api` (FastAPI) on `http://localhost:8080`
-- `db` (PostgreSQL)
-- `worker` (daily async data collection at 1:00 PM America/Los_Angeles)
-
-The worker also does a startup catch-up run if today's data is missing.
-
-## 1. Install Docker on macOS
-
-1. Install Docker Desktop for Mac: [https://www.docker.com/products/docker-desktop/](https://www.docker.com/products/docker-desktop/)
-2. Open Docker Desktop and wait until it shows "Engine running".
-3. Verify from terminal:
-
-```bash
-docker --version
-docker compose version
-```
-
-## 2. Start the stack
-
-From this repo root:
+## Run
 
 ```bash
 docker compose up -d --build
-```
-
-Check status:
-
-```bash
-docker compose ps
 docker compose logs -f worker
 ```
 
-Open the website:
+Open [localhost:8080](http://localhost:8080). Original sentiment, valuation and crypto charts remain at `/market`.
 
-- [http://localhost:8080](http://localhost:8080)
+## Fresh Data
 
-Health check:
+Market data is collected at **08:30 America/New_York (05:30 Pacific)** on NYSE trading days, one hour before the open, using the previous trading session. Failure-only retries at 08:50 and 09:10 New York fetch only missing/stale/failed feeds. Holidays and weekends are skipped. Daily legacy market charts refresh with the main premarket run, with historical price requests explicitly bounded to the previous session.
+
+Crypto collects completed UTC daily candles at **00:30 UTC**, with a missing-bar retry at 01:30 UTC. Weekly TGA and quarterly macro collections follow the next release dates published on FRED; the persisted calendar is checked at 14:00 Pacific on weekdays, with next-business-day retries for failures or unavailable calendars. The first calendar run collects a baseline once. FINRA checks start on the 15th of each month and retry on business days until the prior month's data arrives, then sleep until the following month. These are publication checks, not faster economic observations.
+
+Only lightweight worker heartbeats and email retries run every 30 minutes; they do not download data or create market assessments. Restarting the worker does not trigger an all-source backfill. Refreshing the page reads the database and does not force collection.
+
+| Input | Source | Observation and allowance |
+|---|---|---|
+| SPY / QQQ 200-session extension | Yahoo Finance through yfinance | Latest completed NYSE session; adjusted closes |
+| VIX and VIX / VIX3M | Cboe indexes through Yahoo Finance | Aligned completed session |
+| Five-session equity put/call mean | Cboe daily statistics | Five consecutive sessions; one session publication lag allowed |
+| S&P 500 trailing and FY1 P/E | State Street SPY index characteristics | Explicit issuer date; two sessions allowed |
+| Daily CAPE | Multpl daily table | Actual table date, not month-start; two sessions allowed |
+
+The scheduled evaluation uses the previous completed NYSE session. These are daily closing observations, not real-time ticks. Dashboard freshness follows the premarket deadline: a newly closed session is not due until the next trading day's premarket check. Source dates and fetch times are separate. Provider failures are visible; undated values do not silently replace missing data.
+
+FY1 is forecast fiscal-year earnings, not next-twelve-month earnings. Daily CAPE updates the price component; its ten-year inflation-adjusted earnings denominator is intrinsically slow. FINRA margin debt is monthly; GDP and corporate profits are quarterly. These remain historical context, not fast-alert inputs.
+
+## Alert Rules
+
+Rules are centralized in `app/market_monitor.py` and shown beside each flag:
+
+- **Overheating:** SPY at least 10% or QQQ at least 15% above its 200-session average, plus either five-session equity put/call at most 0.55 or VIX at most 13 with VIX/VIX3M at most 0.85.
+- **Valuation:** CAPE at least 35 plus FY1 P/E at least 22 or trailing P/E at least 28; alternatively FY1 P/E at least 25 and trailing P/E at least 30 together.
+- Entry requires two consecutive completed-session assessments. Two non-high assessments clear the flag. Repeated same-day polling cannot confirm an alert. Missing or stale inputs neither create nor clear a flag.
+- All five overheating inputs or all three valuation inputs must be fresh for their respective condition. Feed outages may delay warnings. A worker heartbeat older than 90 minutes makes the displayed status unknown.
+
+These are initial **heuristic monitoring thresholds**, not calibrated trade thresholds, crash probabilities, or fair-value estimates. The valuation measures share earnings/price information and are not independent confirmations. No backtested accuracy claim is made. Valuation can stay elevated for years; overheating can disappear during a crash. This monitor is not a crash-avoidance strategy or a recommendation to sell to cash.
+
+## Email
+
+Production uses the existing SNS topic and confirmed email subscription. Set `SNS_TOPIC_ARN` and `AWS_REGION` in the worker environment; EC2 uses instance-role credentials. No credentials belong in this public repository. Local notifications are intentionally disabled unless configured.
+
+Only confirmed state changes enqueue market emails. The database outbox records SNS acceptance and message ID, retries failures after 30 minutes, suppresses obsolete transitions and expires unsent events after four days. A ten-minute claim lease recovers interrupted sends. Delivery is **at least once**: a crash after SNS acceptance but before the database commit can cause a duplicate. SNS acceptance does not prove inbox delivery. Crypto retains its own crossing ledger and schedule.
+
+The dashboard shows this worker's configuration and market-event history. A manually sent delivery test is not a market event and does not appear there. AWS is the always-on sender; localhost need not remain running.
+
+## API
+
+- `GET /market-monitor`: conditions, dated inputs, feed health, worker heartbeat and market email history
+- `GET /health`: API liveness
+- `GET /latest`, `/metrics/{metric}`, `/composite`, `/composite/history`: legacy research data
+- `GET /crypto`, `/crypto/history/{asset}`: crypto observations
+
+## Verification
 
 ```bash
-curl http://localhost:8080/health
+docker compose exec -T api python -m unittest discover -s tests -p 'test_*.py' -v
+docker compose exec -T -e RUN_DB_TESTS=1 api python -m unittest discover -s tests -p 'test_market_outbox.py' -v
+node --test tests/monitor-ui.test.cjs
 ```
 
-## 3. Daily schedule
+Renderer tests cover null values, flag states, escaping and outage handling. Also check the running page at desktop and mobile widths, refresh, rule expansion and legacy chart links. Market outbox integration tests use an isolated temporary database schema and mocked SNS; they never send mail or modify live alerts. Earlier portfolio tests remain for archived code, not the current homepage.
 
-- The worker runs every day at **13:00 America/Los_Angeles**.
-- Config lives in `docker-compose.yml` env vars:
-  - `SCHEDULE_TZ`
-  - `SCHEDULE_HOUR`
-  - `SCHEDULE_MINUTE`
-
-## 4. Manual data jobs
-
-Run one-time collection inside the worker container:
-
-```bash
-docker compose exec worker python collector.py
-```
-
-Run one-time backfill:
-
-```bash
-docker compose exec worker python backfill.py
-```
-
-## 5. Stop / restart
-
-```bash
-docker compose stop
-docker compose start
-```
-
-Reset DB volume:
-
-```bash
-docker compose down -v
-```
-
-## API quick reference
-
-- `GET /health`
-- `GET /latest`
-- `GET /metrics`
-- `GET /metrics/deviation` - NASDAQ-100 deviation from 200-day SMA
-- `GET /metrics/liquidity` - Fed liquidity (RRP + TGA)
-- `GET /metrics/sentiment` - CNN Fear & Greed Index
-- `GET /metrics/ipo_heat` - IPO ETF activity
-- `GET /metrics/valuation` - S&P 500 and NASDAQ PE ratios
-- `GET /metrics/volatility` - VIX fear index
+See `DEPLOY.md` for EC2/SSM setup. Rebuild only `api` and `worker` for an application release; do not restart the database or Cloudflare quick tunnel unnecessarily.
