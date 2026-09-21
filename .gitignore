@@ -3,3 +3,9 @@ __pycache__/
 *.pyc
 .env
 .DS_Store
+.local/
+test-results/
+
+# Personal portfolio assessments — kept local, not published to this public repo
+docs/portfolio-allocation-policy-2026-09-13.md
+docs/qqq-index-assessment-2026-09-12.md

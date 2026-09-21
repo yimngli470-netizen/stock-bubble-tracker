@@ -33,6 +33,7 @@ services:
       - "8080:8080"
     volumes:
       - ./app/static:/app/app/static
+      - ./.local:/app/.local
     restart: unless-stopped
 
   worker:

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Portfolio Monitor (Archived)</title>
+  <link rel="stylesheet" href="/static/portfolio.css">
+  <script defer src="/static/lucide.min.js"></script>
+  <script defer src="/static/portfolio-model.js"></script>
+  <script defer src="/static/portfolio.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand"><span class="brand-mark" aria-hidden="true"><i data-lucide="chart-no-axes-combined"></i></span><div><h1>Portfolio Monitor</h1><span class="muted small">Allocation &amp; market evidence</span></div></div>
+      <div class="header-actions"><span id="connection" class="small muted" role="status">Connecting</span><button id="refresh" class="icon-button" aria-label="Refresh evidence" title="Refresh evidence"><i data-lucide="refresh-cw"></i></button><button id="lock" class="icon-button" aria-label="Lock portfolio" title="Lock portfolio"><i data-lucide="lock-keyhole"></i></button></div>
+    </div>
+    <nav class="main-nav" aria-label="Main navigation">
+      <a href="#overview" data-view="overview">Overview</a><a href="#portfolio" data-view="portfolio">Portfolio</a><a href="#scenarios" data-view="scenarios">Scenarios</a><a href="#quality" data-view="quality">Data Quality</a><a href="/market#euphoria" class="market-link">Market charts <i data-lucide="arrow-up-right"></i></a>
+    </nav>
+  </header>
+  <main id="main" tabindex="-1"><div class="empty">Loading portfolio and market evidence...</div></main>
+  <footer><span>Research status: allocation policy not validated</span><span>No automatic trades</span></footer>
+  <div id="toast" role="status" hidden></div>
+  <dialog id="unlock-dialog">
+    <form id="unlock-form">
+      <div class="section-head"><h2>Private portfolio</h2><button type="button" class="icon-button" id="close-unlock" aria-label="Close" title="Close"><i data-lucide="x"></i></button></div>
+      <label>Local access key<input id="access-key" type="password" autocomplete="off" required></label>
+      <p class="muted small">Holdings and employer compensation require the local portfolio key. Market evidence remains public.</p>
+      <p id="unlock-error" class="negative" role="alert"></p>
+      <button type="submit" class="primary"><i data-lucide="key-round"></i>Unlock portfolio</button>
+    </form>
+  </dialog>
+</body>
+</html>

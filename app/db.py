@@ -68,6 +68,14 @@ def init_tables():
         )
         """,
         """
+        CREATE TABLE IF NOT EXISTS portfolio_state (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            payload JSONB NOT NULL,
+            revision INTEGER NOT NULL,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+        """,
+        """
         CREATE TABLE IF NOT EXISTS track_deviation (
             date DATE PRIMARY KEY,
             price DOUBLE PRECISION,
