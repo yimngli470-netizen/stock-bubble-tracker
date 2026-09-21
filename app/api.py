@@ -1,7 +1,8 @@
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Response
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.composite import (
     DISCONNECT_SIGNALS,
@@ -13,8 +14,10 @@ from app.composite import (
     quadrant,
 )
 from app.db import fetch_all, init_tables
+from app.market_monitor import monitor_snapshot
 
 app = FastAPI(title="Bubble Tracker API")
+app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
 
 TABLES = {
     "deviation": "track_deviation",
@@ -41,6 +44,17 @@ def startup_event() -> None:
 @app.get("/")
 def home() -> FileResponse:
     return FileResponse(Path(__file__).parent / "static" / "index.html")
+
+
+@app.get("/market")
+def market() -> FileResponse:
+    return FileResponse(Path(__file__).parent / "static" / "market.html")
+
+
+@app.get("/market-monitor")
+def market_monitor(response: Response) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    return monitor_snapshot()
 
 
 @app.get("/health")

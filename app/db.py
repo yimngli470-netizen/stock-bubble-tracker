@@ -39,6 +39,35 @@ def init_tables():
         )
         """,
         """
+        CREATE TABLE IF NOT EXISTS market_assessments (
+            kind TEXT NOT NULL, date DATE NOT NULL, raw_state TEXT NOT NULL,
+            payload JSONB NOT NULL, evaluated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (kind, date)
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS market_risk_state (
+            kind TEXT PRIMARY KEY, active BOOLEAN NOT NULL DEFAULT FALSE,
+            changed_on DATE NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS market_alert_outbox (
+            id BIGSERIAL PRIMARY KEY, event_key TEXT UNIQUE NOT NULL,
+            kind TEXT NOT NULL, date DATE NOT NULL, subject TEXT NOT NULL, body TEXT NOT NULL,
+            active BOOLEAN NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0,
+            claimed_at TIMESTAMPTZ, sent_at TIMESTAMPTZ, next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            message_id TEXT, error TEXT
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS market_worker_status (
+            id INTEGER PRIMARY KEY CHECK (id = 1), checked_at TIMESTAMPTZ NOT NULL,
+            notifications_enabled BOOLEAN NOT NULL
+        )
+        """,
+        """
         CREATE TABLE IF NOT EXISTS track_deviation (
             date DATE PRIMARY KEY,
             price DOUBLE PRECISION,
@@ -204,6 +233,8 @@ def init_tables():
 
     with get_conn() as conn:
         with conn.cursor() as cur:
+            # API and worker may start together during a release.
+            cur.execute("SELECT pg_advisory_xact_lock(824616)")
             for statement in statements:
                 cur.execute(statement)
         conn.commit()

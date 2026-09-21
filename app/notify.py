@@ -33,20 +33,24 @@ def _client():
     return boto3.client("sns", region_name=region)
 
 
-def publish(subject: str, body: str) -> bool:
-    """Send one notification. Returns True only on a confirmed publish."""
+def publish_result(subject: str, body: str) -> dict:
+    """SNS acceptance is not a receipt from the recipient's inbox."""
     if not enabled():
         LOGGER.info("Notifications disabled (no SNS_TOPIC_ARN); would have sent: %s", subject)
-        return False
+        return {"accepted": False, "message_id": None, "error": "Notifications disabled"}
     try:
         # SNS rejects subjects over 100 chars or containing newlines.
         clean = " ".join(subject.split())[:99]
         self_id = _client().publish(TopicArn=TOPIC_ARN, Subject=clean, Message=body)
         LOGGER.info("Sent notification %s (%s)", self_id.get("MessageId"), clean)
-        return True
-    except Exception:
+        return {"accepted": True, "message_id": self_id.get("MessageId"), "error": None}
+    except Exception as exc:
         LOGGER.exception("Failed to publish notification: %s", subject)
-        return False
+        return {"accepted": False, "message_id": None, "error": type(exc).__name__}
+
+
+def publish(subject: str, body: str) -> bool:
+    return publish_result(subject, body)["accepted"]
 
 
 def format_signal(row: dict) -> tuple[str, str]:
@@ -86,8 +90,8 @@ REMINDERS
   - Most individual trades lose a little. The record depends on a handful of
     long holds, so skipping a signal after a run of whipsaws is the reliable
     way to turn this into a losing strategy.
-  - Taxable account: every exit is a short-term gain. After tax this still beat
-    holding on ETH, but NOT on BTC over 2019-2026.
+  - Taxable account: sales can realize gains or losses. Short- versus long-term
+    treatment depends on each actual tax lot's holding period.
 
 Research only — not investment advice.
 """
