@@ -19,6 +19,26 @@ def get_conn():
 def init_tables():
     statements = [
         """
+        CREATE TABLE IF NOT EXISTS source_collection_schedule (
+            name TEXT PRIMARY KEY, last_attempt_at TIMESTAMPTZ NOT NULL,
+            last_success_at TIMESTAMPTZ, next_attempt_at TIMESTAMPTZ NOT NULL, error TEXT
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS market_observations (
+            metric TEXT NOT NULL, observed_date DATE NOT NULL,
+            value DOUBLE PRECISION NOT NULL, fetched_at TIMESTAMPTZ NOT NULL,
+            source TEXT NOT NULL, source_url TEXT NOT NULL,
+            PRIMARY KEY (metric, observed_date)
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS market_feed_status (
+            feed TEXT PRIMARY KEY, attempted_at TIMESTAMPTZ NOT NULL,
+            succeeded_at TIMESTAMPTZ, latest_date DATE, error TEXT
+        )
+        """,
+        """
         CREATE TABLE IF NOT EXISTS track_deviation (
             date DATE PRIMARY KEY,
             price DOUBLE PRECISION,

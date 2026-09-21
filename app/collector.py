@@ -13,7 +13,7 @@ import requests
 import yfinance as yf
 
 from app import notify
-from app.db import fetch_all, get_conn, init_tables
+from app.db import fetch_all, fetch_one, get_conn, init_tables
 
 LOGGER = logging.getLogger(__name__)
 
@@ -120,7 +120,7 @@ def run_deviation(run_date: datetime | None = None) -> None:
         conn.commit()
 
 
-def run_liquidity(run_date: datetime | None = None) -> None:
+def run_liquidity(run_date: datetime | None = None, *, refresh_tga: bool = True) -> bool | None:
     target_date = (run_date or datetime.now()).date()
 
     try:
@@ -133,7 +133,11 @@ def run_liquidity(run_date: datetime | None = None) -> None:
         else:
             start = target_date - timedelta(days=14)
             rrp_data = web.DataReader("RRPONTSYD", "fred", start, target_date)
-            tga_data = web.DataReader("WTREGEN", "fred", start - timedelta(days=14), target_date)
+            cached = fetch_one("SELECT date, tga_billions FROM track_liquidity WHERE tga_billions IS NOT NULL ORDER BY date DESC LIMIT 1") if not refresh_tga else None
+            if cached:
+                tga_data = pd.DataFrame({'WTREGEN': [cached['tga_billions']]}, index=pd.to_datetime([cached['date']]))
+            else:
+                tga_data = web.DataReader("WTREGEN", "fred", start - timedelta(days=14), target_date)
 
         if len(rrp_data) == 0 or len(tga_data) == 0:
             LOGGER.warning("No FRED data available for %s (likely weekend/holiday)", target_date)
@@ -174,6 +178,8 @@ def run_liquidity(run_date: datetime | None = None) -> None:
             if not run_date:
                 _delete_stale_rows(cur, "track_liquidity", date_value, target_date)
         conn.commit()
+
+    return True
 
 
 def run_sentiment(run_date: datetime | None = None) -> None:
@@ -756,7 +762,7 @@ def _multpl_series(slug: str) -> pd.Series:
     return series
 
 
-def run_fundamentals(run_date: datetime | None = None) -> None:
+def run_fundamentals(run_date: datetime | None = None, *, refresh_market: bool = True, refresh_macro: bool = True) -> bool | None:
     """Fundamental Disconnect inputs: ERP, multiple expansion, CAPE, margins, credit gap.
 
     Live-only (mixed monthly/quarterly sources with publication lags can't be
@@ -767,54 +773,59 @@ def run_fundamentals(run_date: datetime | None = None) -> None:
         return
     target_date = datetime.now().date()
 
-    erp = None
-    try:
-        spy_pe = yf.Ticker("SPY").info.get("trailingPE")
-        yield_10y = None
+    previous = fetch_one('SELECT * FROM track_fundamentals ORDER BY date DESC LIMIT 1') or {}
+    erp = previous.get('erp_pct') if not refresh_market else None
+    if refresh_market:
         try:
-            dgs10 = web.DataReader("DGS10", "fred", target_date - timedelta(days=14), target_date).dropna()
-            if len(dgs10):
-                yield_10y = float(dgs10.iloc[-1].item())
+            spy_pe = yf.Ticker("SPY").info.get("trailingPE")
+            yield_10y = None
+            try:
+                dgs10 = web.DataReader("DGS10", "fred", target_date - timedelta(days=14), target_date).dropna()
+                if len(dgs10):
+                    yield_10y = float(dgs10.iloc[-1].item())
+            except Exception:
+                LOGGER.warning("FRED DGS10 unavailable, falling back to ^TNX")
+            if yield_10y is None:
+                tnx = yf.Ticker("^TNX").history(period="5d")["Close"].dropna()
+                if len(tnx):
+                    yield_10y = float(tnx.iloc[-1])
+            if spy_pe and yield_10y is not None:
+                erp = (100.0 / float(spy_pe)) - yield_10y
         except Exception:
-            LOGGER.warning("FRED DGS10 unavailable, falling back to ^TNX")
-        if yield_10y is None:
-            tnx = yf.Ticker("^TNX").history(period="5d")["Close"].dropna()
-            if len(tnx):
-                yield_10y = float(tnx.iloc[-1])
-        if spy_pe and yield_10y is not None:
-            erp = (100.0 / float(spy_pe)) - yield_10y
-    except Exception:
-        LOGGER.exception("Failed computing equity risk premium")
+            LOGGER.exception("Failed computing equity risk premium")
 
     # Native-cadence series for the slow metrics; latest point feeds the daily
     # row + index, the whole series feeds the stepped history charts.
     history = {}
 
-    cape = cape_percentile = None
-    try:
-        capes = _multpl_series("shiller-pe")  # monthly CAPE back to 1871
-        cape = float(capes.iloc[-1])
-        # Rolling percentile within the trailing 30 years (360 months)
-        cape_pct_series = capes.rolling(360).apply(
-            lambda w: (w <= w.iloc[-1]).mean() * 100, raw=False
-        ).dropna()
-        if len(cape_pct_series):
-            cape_percentile = float(cape_pct_series.iloc[-1])
-        history["cape"] = capes
-        history["cape_percentile"] = cape_pct_series
-    except Exception:
-        LOGGER.exception("Failed computing CAPE from multpl")
+    cape = previous.get('cape') if not refresh_market else None
+    cape_percentile = previous.get('cape_percentile') if not refresh_market else None
+    if refresh_market:
+        try:
+            capes = _multpl_series("shiller-pe")  # monthly CAPE back to 1871
+            cape = float(capes.iloc[-1])
+            # Rolling percentile within the trailing 30 years (360 months)
+            cape_pct_series = capes.rolling(360).apply(
+                lambda w: (w <= w.iloc[-1]).mean() * 100, raw=False
+            ).dropna()
+            if len(cape_pct_series):
+                cape_percentile = float(cape_pct_series.iloc[-1])
+            history["cape"] = capes
+            history["cape_percentile"] = cape_pct_series
+        except Exception:
+            LOGGER.exception("Failed computing CAPE from multpl")
 
     # Shared quarterly macro series (FRED) for multiple expansion + margins
     cp = gdp = None
-    try:
-        macro_start = _HISTORY_START - timedelta(days=2200)
-        cp = web.DataReader("CP", "fred", macro_start, target_date).dropna().iloc[:, 0]
-        gdp = web.DataReader("GDP", "fred", macro_start, target_date).dropna().iloc[:, 0]
-    except Exception:
-        LOGGER.exception("Failed fetching FRED CP/GDP")
+    if refresh_macro:
+        try:
+            macro_start = _HISTORY_START - timedelta(days=2200)
+            cp = web.DataReader("CP", "fred", macro_start, target_date).dropna().iloc[:, 0]
+            gdp = web.DataReader("GDP", "fred", macro_start, target_date).dropna().iloc[:, 0]
+        except Exception:
+            LOGGER.exception("Failed fetching FRED CP/GDP")
 
-    multiple_expansion = None
+    multiple_expansion = previous.get('multiple_expansion_pct') if not refresh_macro else None
     try:
         # Price vs earnings: 12-month (4-quarter) change in S&P 500 price relative
         # to corporate profits. Profits use a trailing-4Q average to damp NIPA
@@ -834,7 +845,7 @@ def run_fundamentals(run_date: datetime | None = None) -> None:
     except Exception:
         LOGGER.exception("Failed computing price-to-profits multiple expansion")
 
-    margins = None
+    margins = previous.get('margins_pct') if not refresh_macro else None
     try:
         if cp is not None and gdp is not None:
             margins_series = (pd.DataFrame({"cp": cp, "gdp": gdp}).dropna()
@@ -845,31 +856,32 @@ def run_fundamentals(run_date: datetime | None = None) -> None:
     except Exception:
         LOGGER.exception("Failed computing profit margins")
 
-    credit_gap = None
-    try:
-        # Simplified BIS-style gap: total private non-financial credit / GDP minus
-        # its trailing 10-year (40-quarter) average (BIS proper uses a one-sided
-        # HP-filter trend). Sourced from the Fed Z.1 accounts — households
-        # (CMDEBT) + nonfinancial business (BCNSDODNS), both in $ millions — rather
-        # than the BIS series CRDQUSAPABIS, which lags ~a quarter longer. Z.1
-        # publishes ~10 weeks after quarter-end and keeps the household/mortgage
-        # leverage channel that defined 2007. Scale differs from BIS (2007 gap
-        # peaks ~+18 vs ~+24) but both saturate past the extreme=10 anchor.
-        cm = web.DataReader(
-            "CMDEBT", "fred", _HISTORY_START - timedelta(days=20 * 366), target_date
-        ).dropna().iloc[:, 0]
-        biz = web.DataReader(
-            "BCNSDODNS", "fred", _HISTORY_START - timedelta(days=20 * 366), target_date
-        ).dropna().iloc[:, 0]
-        credit = (cm + biz) / 1000.0  # $ millions -> $ billions, to match GDP units
-        if gdp is not None:
-            ratio = (pd.DataFrame({"credit": credit, "gdp": gdp}).dropna().eval("credit / gdp * 100"))
-            gap_series = (ratio - ratio.rolling(40, min_periods=40).mean()).dropna()
-            if len(gap_series):
-                credit_gap = float(gap_series.iloc[-1])
-                history["credit_gap"] = gap_series
-    except Exception:
-        LOGGER.exception("Failed computing credit-to-GDP gap")
+    credit_gap = previous.get('credit_gap_pct') if not refresh_macro else None
+    if refresh_macro:
+        try:
+            # Simplified BIS-style gap: total private non-financial credit / GDP minus
+            # its trailing 10-year (40-quarter) average (BIS proper uses a one-sided
+            # HP-filter trend). Sourced from the Fed Z.1 accounts — households
+            # (CMDEBT) + nonfinancial business (BCNSDODNS), both in $ millions — rather
+            # than the BIS series CRDQUSAPABIS, which lags ~a quarter longer. Z.1
+            # publishes ~10 weeks after quarter-end and keeps the household/mortgage
+            # leverage channel that defined 2007. Scale differs from BIS (2007 gap
+            # peaks ~+18 vs ~+24) but both saturate past the extreme=10 anchor.
+            cm = web.DataReader(
+                "CMDEBT", "fred", _HISTORY_START - timedelta(days=20 * 366), target_date
+            ).dropna().iloc[:, 0]
+            biz = web.DataReader(
+                "BCNSDODNS", "fred", _HISTORY_START - timedelta(days=20 * 366), target_date
+            ).dropna().iloc[:, 0]
+            credit = (cm + biz) / 1000.0  # $ millions -> $ billions, to match GDP units
+            if gdp is not None:
+                ratio = (pd.DataFrame({"credit": credit, "gdp": gdp}).dropna().eval("credit / gdp * 100"))
+                gap_series = (ratio - ratio.rolling(40, min_periods=40).mean()).dropna()
+                if len(gap_series):
+                    credit_gap = float(gap_series.iloc[-1])
+                    history["credit_gap"] = gap_series
+        except Exception:
+            LOGGER.exception("Failed computing credit-to-GDP gap")
 
     values = [erp, multiple_expansion, cape, cape_percentile, margins, credit_gap]
     if all(v is None for v in values):
@@ -911,6 +923,8 @@ def run_fundamentals(run_date: datetime | None = None) -> None:
         *[round(v, 2) if v is not None else None for v in values],
         len(history),
     )
+    required = ([erp, cape, cape_percentile] if refresh_market else []) + ([multiple_expansion, margins, credit_gap] if refresh_macro else [])
+    return bool(required) and _has_finite_values(required)
 
 
 
