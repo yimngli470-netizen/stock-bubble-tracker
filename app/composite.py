@@ -10,6 +10,8 @@ this is also how missing data in historical episodes is handled.
 from __future__ import annotations
 
 from bisect import bisect_right
+from datetime import date
+from math import isfinite
 
 from app.db import fetch_all
 
@@ -56,6 +58,7 @@ SIGNALS = [
 STALENESS_DAYS = {"margin_debt": 62}
 DEFAULT_STALENESS_DAYS = 7
 MIN_SIGNALS_FOR_SCORE = 6
+MIN_COVERAGE_PCT = 80
 
 # Raw metric values at historical bubble dates, scored through the same
 # pipeline as live data. Provenance per value:
@@ -142,21 +145,21 @@ EPISODES = [
 # track_fundamentals (live-only collector, mixed monthly/quarterly sources).
 DISCONNECT_SIGNALS = [
     # Daily, direct price-vs-alternatives test; 2000 hit -3% (the all-time signal)
-    dict(key="erp", label="Equity Risk Premium", section="Fundamental Disconnect",
+    dict(key="erp", label="Trailing Earnings Yield minus 10Y Yield", section="Fundamental Disconnect",
          table="track_fundamentals", field="erp_pct", weight=30, calm=3.0, extreme=-3.0),
     # Is price outrunning earnings? 12-month change in S&P price vs corporate
     # profits (FRED CP, 4Q-smoothed; ~1-quarter lag, far fresher than GAAP EPS)
-    dict(key="multiple_expansion", label="Multiple Expansion (12m)", section="Fundamental Disconnect",
+    dict(key="multiple_expansion", label="S&P Price / Economy-wide Profits (12m)", section="Fundamental Disconnect",
          table="track_fundamentals", field="multiple_expansion_pct", weight=25, calm=0.0, extreme=30.0),
     # Percentile of CAPE vs its trailing 30 years; already 0-100
     dict(key="cape", label="CAPE Percentile (30y)", section="Fundamental Disconnect",
          table="track_fundamentals", field="cape_percentile", weight=20, calm=0.0, extreme=100.0),
     # Corporate profits / GDP; record margins make trailing P/E deceptively cheap
-    dict(key="margins", label="Profit Margins (CP/GDP)", section="Fundamental Disconnect",
+    dict(key="margins", label="Corporate Profit Share of GDP", section="Fundamental Disconnect",
          table="track_fundamentals", field="margins_pct", weight=15, calm=9.0, extreme=13.0),
     # Simplified BIS-style credit-to-GDP gap (Fed Z.1: households + nonfinancial
     # business); the debt-bubble detector (2007, Japan 1990)
-    dict(key="credit_gap", label="Credit-to-GDP Gap", section="Fundamental Disconnect",
+    dict(key="credit_gap", label="Household + Corporate Debt / GDP Gap", section="Fundamental Disconnect",
          table="track_fundamentals", field="credit_gap_pct", weight=10, calm=0.0, extreme=10.0),
 ]
 
@@ -166,12 +169,12 @@ def quadrant(euphoria_score, disconnect_score) -> str:
         return "Insufficient data"
     e_high, d_high = euphoria_score >= 60, disconnect_score >= 60
     if e_high and d_high:
-        return "Bubble conditions — euphoric AND detached from earnings"
+        return "Higher sentiment and valuation proxy readings"
     if e_high:
-        return "Hot but earning it — euphoric, still backed by earnings"
+        return "Higher sentiment, lower valuation proxy reading"
     if d_high:
-        return "Expensive but unloved — stretched price without euphoria"
-    return "Healthy — neither euphoric nor overpriced"
+        return "Lower sentiment, higher valuation proxy reading"
+    return "Both proxy readings lower; not a safety signal"
 
 
 # Composite readings at historical panic lows, scored through this same
@@ -199,8 +202,11 @@ def compute(values: dict, signal_defs: list | None = None) -> dict:
     acc = 0.0
     total_weight = 0.0
     signals = []
-    for sig in signal_defs or SIGNALS:
+    definitions = SIGNALS if signal_defs is None else signal_defs
+    for sig in definitions:
         value = values.get(sig["key"])
+        if not finite_number(value):
+            value = None
         entry = {k: sig[k] for k in ("key", "label", "section", "weight")}
         entry["value"] = value
         if value is None:
@@ -211,11 +217,23 @@ def compute(values: dict, signal_defs: list | None = None) -> dict:
             acc += s * sig["weight"]
             total_weight += sig["weight"]
         signals.append(entry)
-    score = round(acc / total_weight, 1) if total_weight else None
-    return {"score": score, "weight_used": total_weight, "signals": signals}
+    expected = sum(s["weight"] for s in definitions)
+    coverage = round(100 * total_weight / expected, 1) if expected else 0
+    count = sum(s["subscore"] is not None for s in signals)
+    enough = coverage >= MIN_COVERAGE_PCT and count >= min(MIN_SIGNALS_FOR_SCORE, len(definitions))
+    score = round(acc / total_weight, 1) if total_weight and enough else None
+    return {"score": score, "weight_used": total_weight, "coverage_pct": coverage,
+            "status": "experimental" if score is not None else "insufficient_data",
+            "methodology": "Heuristic points, not probabilities. No validated allocation rule.",
+            "signals": signals}
 
 
-def latest_values(signal_defs: list | None = None) -> tuple[dict, dict]:
+def finite_number(value) -> bool:
+    return not isinstance(value, bool) and isinstance(value, (int, float)) and isfinite(value)
+
+
+def latest_values(signal_defs: list | None = None, as_of: date | None = None) -> tuple[dict, dict]:
+    as_of = as_of or date.today()
     values, dates = {}, {}
     for sig in signal_defs or SIGNALS:
         rows = fetch_all(
@@ -223,8 +241,11 @@ def latest_values(signal_defs: list | None = None) -> tuple[dict, dict]:
             f"WHERE {sig['field']} IS NOT NULL ORDER BY date DESC LIMIT 1"
         )
         if rows:
-            values[sig["key"]] = float(rows[0]["v"])
             dates[sig["key"]] = rows[0]["date"].isoformat()
+            age = (as_of - rows[0]["date"]).days
+            value = rows[0]["v"]
+            if 0 <= age <= STALENESS_DAYS.get(sig["key"], DEFAULT_STALENESS_DAYS) and finite_number(value):
+                values[sig["key"]] = float(value)
     return values, dates
 
 
@@ -264,6 +285,6 @@ def history() -> list[dict]:
             if (day - dates[i]).days > staleness:
                 continue
             values[sig["key"]] = vals[i]
-        if len(values) >= MIN_SIGNALS_FOR_SCORE:
-            out.append({"date": day.isoformat(), "score": compute(values)["score"]})
+        result = compute(values)
+        out.append({"date": day.isoformat(), "score": result["score"], "coverage_pct": result["coverage_pct"]})
     return out
