@@ -108,7 +108,7 @@ instance without a restore starts with a week of data and empty history charts.
 
 An email goes out whenever the completed UTC daily close crosses an asset's slow
 MA (BTC 120, ETH 130). `run_crypto` already evaluates only completed UTC bars and
-the worker runs every 30 minutes, so a crossing is detected within ~30 min of the
+the worker collects at 00:30 UTC daily (retry at 01:30 UTC if needed), after the
 UTC day closing — comfortably inside the ~1 day of execution slack the strategy
 research allows.
 
@@ -132,7 +132,7 @@ aws sns list-subscriptions-by-topic \
 ### Why it can't spam you
 
 - `crypto_signal_alerts` (PK `asset`+`date`) is the idempotency ledger. Without
-  it, every 30-minute run would re-alert, because `run_crypto` re-upserts 13
+  it, each collection would re-alert, because `run_crypto` re-upserts 13
   months of rows each time.
 - The ledger is **seeded** on first install: existing crossings are recorded as
   handled *without* sending. Enabling alerts here absorbed 25 historical

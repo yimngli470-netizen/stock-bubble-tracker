@@ -1,181 +1,128 @@
 import logging
-import os
-from datetime import date, datetime, timedelta
-from zoneinfo import ZoneInfo
+from datetime import datetime, timedelta, timezone
 
-import yfinance as yf
 from apscheduler.schedulers.blocking import BlockingScheduler
 
-from app.collector import run_all
-from app.db import fetch_all, fetch_one, init_tables
+from app import collector
+from app.collection_schedule import EASTERN, PACIFIC, in_premarket_window, slow_source_job
+from app.db import fetch_all, init_tables
+from app.market_feeds import completed_sessions, run_market_feeds
+from app.market_monitor import assess_market, dispatch_alerts, read_inputs, record_worker_heartbeat
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 LOGGER = logging.getLogger(__name__)
 
-SCHEDULE_TZ = os.getenv("SCHEDULE_TZ", "America/Los_Angeles")
-SCHEDULE_HOUR = int(os.getenv("SCHEDULE_HOUR", "13"))
-SCHEDULE_MINUTE = int(os.getenv("SCHEDULE_MINUTE", "0"))
-CATCHUP_DAYS = int(os.getenv("CATCHUP_DAYS", os.getenv("BACKFILL_DAYS", "7")))
-
-BACKFILL_TABLES = {
-    "deviation": "track_deviation",
-    "liquidity": "track_liquidity",
-    "ipo_heat": "track_ipo_heat",
-    "volatility": "track_volatility",
-    "credit": "track_credit",
-    "concentration": "track_concentration",
-    "hot_sector": "track_hot_sector",
-    "term_structure": "track_term_structure",
-    "put_call": "track_put_call",
+FEED_FOR_METRIC = {
+    "spy_extension": "market_prices", "qqq_extension": "market_prices",
+    "put_call5": "equity_options", "vix": "volatility", "vix_ratio": "volatility",
+    "sp500_cape": "daily_cape", "sp500_forward_pe": "issuer_valuation",
+    "sp500_trailing_pe": "issuer_valuation",
 }
 
 
-def has_data_for_date(date_str: str) -> bool:
-    row = fetch_one("SELECT 1 AS ok FROM track_deviation WHERE date = %s", (date_str,))
-    return row is not None
+def pending_market_feeds(now: datetime) -> set[str]:
+    missing = {FEED_FOR_METRIC[row["key"]] for row in read_inputs(completed_sessions(now))
+               if row["quality"] != "current"}
+    failed = {row["feed"] for row in fetch_all("SELECT feed FROM market_feed_status WHERE error IS NOT NULL")}
+    return missing | failed
 
 
-def get_latest_table_dates() -> dict[str, date | None]:
-    rows = fetch_all(
-        """
-        SELECT 'deviation' AS metric, max(date) AS max_date FROM track_deviation
-        UNION ALL
-        SELECT 'liquidity', max(date) FROM track_liquidity
-        UNION ALL
-        SELECT 'ipo_heat', max(date) FROM track_ipo_heat
-        UNION ALL
-        SELECT 'volatility', max(date) FROM track_volatility
-        UNION ALL
-        SELECT 'credit', max(date) FROM track_credit
-        UNION ALL
-        SELECT 'concentration', max(date) FROM track_concentration
-        UNION ALL
-        SELECT 'hot_sector', max(date) FROM track_hot_sector
-        UNION ALL
-        SELECT 'term_structure', max(date) FROM track_term_structure
-        UNION ALL
-        SELECT 'put_call', max(date) FROM track_put_call
-        """
-    )
-    return {row["metric"]: row["max_date"] for row in rows}
+def legacy_market_job(target_date) -> None:
+    # Price history is explicitly bounded to the previous session, never relabeled.
+    target = datetime.combine(target_date, datetime.min.time())
+    history_jobs = (collector.run_deviation, collector.run_ipo_heat, collector.run_volatility,
+                    collector.run_concentration, collector.run_hot_sector,
+                    collector.run_term_structure, collector.run_put_call)
+    for job in history_jobs:
+        try:
+            job(target)
+        except Exception:
+            LOGGER.exception("Legacy daily collector %s failed", job.__name__)
+    for job in (collector.run_sentiment, collector.run_valuation, collector.run_credit,
+                lambda: collector.run_liquidity(refresh_tga=False),
+                lambda: collector.run_fundamentals(refresh_macro=False)):
+        try:
+            job()
+        except Exception:
+            LOGGER.exception("Legacy daily snapshot failed")
 
 
-def get_expected_market_dates(start_date: date, end_date: date) -> list[date]:
-    """Use NDX history as the trading-day calendar for backfillable market metrics."""
-    if start_date > end_date:
-        return []
-
-    history = yf.Ticker("^NDX").history(
-        start=start_date,
-        end=end_date + timedelta(days=1),
-    )
-    if history.empty:
-        return []
-
-    return sorted({dt.date() for dt in history.index if start_date <= dt.date() <= end_date})
-
-
-def get_missing_dates(lookback_days: int) -> list[str]:
-    """Find trading dates missing from any backfillable table."""
-    tz = ZoneInfo(SCHEDULE_TZ)
-    today = datetime.now(tz).date()
-    earliest_allowed = today - timedelta(days=lookback_days)
-    latest_dates = get_latest_table_dates()
-    populated_dates = [value for value in latest_dates.values() if value is not None]
-
-    if populated_dates:
-        start_date = max(earliest_allowed, min(populated_dates) - timedelta(days=3))
-    else:
-        start_date = earliest_allowed
-
-    expected_dates = get_expected_market_dates(start_date, today)
-    if not expected_dates:
-        LOGGER.warning("No expected market dates found from %s to %s", start_date, today)
-        return []
-
-    existing_by_table = {}
-    for metric, table_name in BACKFILL_TABLES.items():
-        rows = fetch_all(
-            f"SELECT date FROM {table_name} WHERE date >= %s AND date <= %s",
-            (start_date, today),
-        )
-        existing_by_table[metric] = {row["date"] for row in rows}
-
-    missing = []
-    for expected_date in expected_dates:
-        if any(expected_date not in dates for dates in existing_by_table.values()):
-            missing.append(expected_date.isoformat())
-
-    return missing
-
-
-def collect_job() -> None:
-    """Collect the latest available data.
-
-    Collectors write market/FRED values under their source observation date, so
-    this is safe to run repeatedly while waiting for data sources to update.
-    """
-    tz = ZoneInfo(SCHEDULE_TZ)
-    today = datetime.now(tz).date().isoformat()
-    LOGGER.info("Collecting latest available data as of %s", today)
+def market_check_job(retry: bool = False, now: datetime | None = None) -> None:
+    now = now or datetime.now(timezone.utc)
+    if not in_premarket_window(now):
+        return
     try:
-        run_all()
-        LOGGER.info("Latest data collection completed")
-    except Exception:
-        LOGGER.exception("Latest data collection failed")
-
-
-def backfill_missing_data() -> None:
-    """Check for and backfill any missing dates in the lookback window"""
-    try:
-        missing = get_missing_dates(CATCHUP_DAYS)
-        if not missing:
-            LOGGER.info("No missing dates found in the past %d days", CATCHUP_DAYS)
+        selected = pending_market_feeds(now) if retry else None
+        if retry and not selected:
             return
-        
-        LOGGER.info("Found %d missing dates: %s", len(missing), missing[:5])
-        for date_str in missing:
-            try:
-                LOGGER.info("Backfilling data for %s", date_str)
-                # Parse the date string and pass it to run_all
-                from datetime import datetime
-                backfill_date = datetime.fromisoformat(date_str)
-                run_all(backfill_date)
-                LOGGER.info("Backfilled %s (Fear&Greed and Valuation skipped - no historical data)", date_str)
-            except Exception:
-                LOGGER.exception("Failed to backfill %s", date_str)
+        run_market_feeds(selected)
+        assess_market(now)
+        dispatch_alerts()
+        if not retry:
+            legacy_market_job(completed_sessions(now)[-1])
     except Exception:
-        LOGGER.exception("Backfill process failed")
+        LOGGER.exception("Premarket collection failed")
+
+
+def crypto_check_job(retry: bool = False, now: datetime | None = None) -> None:
+    now = now or datetime.now(timezone.utc)
+    if retry:
+        dates = {row["asset"]: row["date"] for row in fetch_all(
+            "SELECT asset,max(date) AS date FROM track_crypto GROUP BY asset")}
+        target = now.astimezone(timezone.utc).date() - timedelta(days=1)
+        if all(dates.get(asset) and dates[asset] >= target for asset in collector.CRYPTO_ASSETS):
+            return
+    try:
+        collector.run_crypto()
+    except Exception:
+        LOGGER.exception("Daily crypto collection failed")
+
+
+def maintenance_job() -> None:
+    # Liveness and email retries do not fetch prices or manufacture assessments.
+    for job in (record_worker_heartbeat, dispatch_alerts, collector.notify_crypto_signals):
+        try:
+            job()
+        except Exception:
+            LOGGER.exception("Worker maintenance failed")
+
+
+def slow_sources_job() -> None:
+    for name in ("weekly_tga", "margin_debt", "quarterly_macro"):
+        try:
+            slow_source_job(name)
+        except Exception:
+            LOGGER.exception("Slow-source scheduler failed for %s", name)
+
+
+def build_scheduler(now: datetime | None = None) -> BlockingScheduler:
+    now = now or datetime.now(timezone.utc)
+    scheduler = BlockingScheduler(timezone=PACIFIC)
+    options = {"max_instances": 1, "coalesce": True, "misfire_grace_time": 900}
+    scheduler.add_job(market_check_job, "cron", day_of_week="mon-fri", hour=8, minute=30,
+                      timezone=EASTERN, id="market_premarket", **options)
+    for minute, hour in ((50, 8), (10, 9)):
+        scheduler.add_job(market_check_job, "cron", day_of_week="mon-fri", hour=hour, minute=minute,
+                          timezone=EASTERN, kwargs={"retry": True},
+                          id=f"market_retry_{hour}_{minute}", **options)
+    scheduler.add_job(crypto_check_job, "cron", hour=0, minute=30, timezone=timezone.utc,
+                      id="crypto_daily", **options)
+    scheduler.add_job(crypto_check_job, "cron", hour=1, minute=30, timezone=timezone.utc,
+                      kwargs={"retry": True}, id="crypto_retry", **options)
+    scheduler.add_job(slow_sources_job, "cron", day_of_week="mon-fri", hour=14, minute=0,
+                      timezone=PACIFIC, id="slow_source_calendar", **options)
+    scheduler.add_job(maintenance_job, "interval", minutes=30, next_run_time=now,
+                      id="health_and_email_retries", **options)
+    return scheduler
 
 
 def run_scheduler() -> None:
-    tz = ZoneInfo(SCHEDULE_TZ)
-    
     init_tables()
-    
-    # Check for and backfill missing dates on startup
-    LOGGER.info("Checking for missing data in the past %d days", CATCHUP_DAYS)
-    backfill_missing_data()
-    
-    # Also refresh the latest available observation on startup.
-    collect_job()
-
-    check_interval = int(os.getenv("CHECK_INTERVAL_MINUTES", "30"))
-
-    scheduler = BlockingScheduler(timezone=tz)
-    scheduler.add_job(
-        collect_job,
-        "interval",
-        minutes=check_interval,
-        id="periodic_collection",
-        replace_existing=True,
-    )
-
-    LOGGER.info(
-        "Scheduler started: checking every %d minutes (%s)",
-        check_interval,
-        SCHEDULE_TZ,
-    )
+    scheduler = build_scheduler()
+    LOGGER.info("Market collection: 08:30 New York on trading days; failure-only retries 08:50/09:10. "
+                "Crypto: 00:30 UTC daily, missing-bar retry 01:30 UTC. "
+                "Slow sources: release-calendar checks at 14:00 Pacific weekdays. "
+                "Health/email retries: every 30 minutes, without data downloads.")
     scheduler.start()
 
 
