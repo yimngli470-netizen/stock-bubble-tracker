@@ -1,0 +1,182 @@
+{
+  "BTC": {
+    "WF_MA": [
+      {
+        "year": 2021,
+        "train_start": "2018-01-01",
+        "train_end": "2020-12-31",
+        "strategy": "SMA_120",
+        "training_Sharpe": 1.2255510313756912
+      },
+      {
+        "year": 2022,
+        "train_start": "2019-01-01",
+        "train_end": "2021-12-31",
+        "strategy": "SMA_120",
+        "training_Sharpe": 1.8687627307475723
+      },
+      {
+        "year": 2023,
+        "train_start": "2020-01-01",
+        "train_end": "2022-12-31",
+        "strategy": "SMA_120",
+        "training_Sharpe": 1.3659646305754982
+      },
+      {
+        "year": 2024,
+        "train_start": "2021-01-01",
+        "train_end": "2023-12-31",
+        "strategy": "SMA_120",
+        "training_Sharpe": 0.9826478679231048
+      },
+      {
+        "year": 2025,
+        "train_start": "2022-01-01",
+        "train_end": "2024-12-31",
+        "strategy": "SMA_180",
+        "training_Sharpe": 1.2403211684153297
+      },
+      {
+        "year": 2026,
+        "train_start": "2023-01-01",
+        "train_end": "2025-12-31",
+        "strategy": "SMA_130",
+        "training_Sharpe": 1.2477716598176813
+      }
+    ],
+    "WF_all": [
+      {
+        "year": 2021,
+        "train_start": "2018-01-01",
+        "train_end": "2020-12-31",
+        "strategy": "MA_vol50",
+        "training_Sharpe": 1.511162190650484
+      },
+      {
+        "year": 2022,
+        "train_start": "2019-01-01",
+        "train_end": "2021-12-31",
+        "strategy": "Site_MA",
+        "training_Sharpe": 1.8687627307475723
+      },
+      {
+        "year": 2023,
+        "train_start": "2020-01-01",
+        "train_end": "2022-12-31",
+        "strategy": "Site_MA",
+        "training_Sharpe": 1.3659646305754982
+      },
+      {
+        "year": 2024,
+        "train_start": "2021-01-01",
+        "train_end": "2023-12-31",
+        "strategy": "MA_ADX",
+        "training_Sharpe": 1.142558980665326
+      },
+      {
+        "year": 2025,
+        "train_start": "2022-01-01",
+        "train_end": "2024-12-31",
+        "strategy": "SMA_180",
+        "training_Sharpe": 1.2403211684153297
+      },
+      {
+        "year": 2026,
+        "train_start": "2023-01-01",
+        "train_end": "2025-12-31",
+        "strategy": "Vol50_only",
+        "training_Sharpe": 1.3657490637390826
+      }
+    ]
+  },
+  "ETH": {
+    "WF_MA": [
+      {
+        "year": 2021,
+        "train_start": "2018-05-28",
+        "train_end": "2020-12-31",
+        "strategy": "SMA_120",
+        "training_Sharpe": 1.1561655607909003
+      },
+      {
+        "year": 2022,
+        "train_start": "2019-01-01",
+        "train_end": "2021-12-31",
+        "strategy": "SMA_150",
+        "training_Sharpe": 1.5478572318136306
+      },
+      {
+        "year": 2023,
+        "train_start": "2020-01-01",
+        "train_end": "2022-12-31",
+        "strategy": "SMA_200",
+        "training_Sharpe": 1.3112871018043242
+      },
+      {
+        "year": 2024,
+        "train_start": "2021-01-01",
+        "train_end": "2023-12-31",
+        "strategy": "SMA_200",
+        "training_Sharpe": 1.0530240705334724
+      },
+      {
+        "year": 2025,
+        "train_start": "2022-01-01",
+        "train_end": "2024-12-31",
+        "strategy": "SMA_200",
+        "training_Sharpe": 0.44187695888418704
+      },
+      {
+        "year": 2026,
+        "train_start": "2023-01-01",
+        "train_end": "2025-12-31",
+        "strategy": "SMA_130",
+        "training_Sharpe": 0.947074088573375
+      }
+    ],
+    "WF_all": [
+      {
+        "year": 2021,
+        "train_start": "2018-05-28",
+        "train_end": "2020-12-31",
+        "strategy": "MA_vol50",
+        "training_Sharpe": 1.5936894926582614
+      },
+      {
+        "year": 2022,
+        "train_start": "2019-01-01",
+        "train_end": "2021-12-31",
+        "strategy": "MA_vol50",
+        "training_Sharpe": 1.937427022652365
+      },
+      {
+        "year": 2023,
+        "train_start": "2020-01-01",
+        "train_end": "2022-12-31",
+        "strategy": "Breakout_55_20",
+        "training_Sharpe": 1.4441161382412224
+      },
+      {
+        "year": 2024,
+        "train_start": "2021-01-01",
+        "train_end": "2023-12-31",
+        "strategy": "Momentum_180",
+        "training_Sharpe": 1.0806319965573503
+      },
+      {
+        "year": 2025,
+        "train_start": "2022-01-01",
+        "train_end": "2024-12-31",
+        "strategy": "Breakout_55_20",
+        "training_Sharpe": 0.5368610435754494
+      },
+      {
+        "year": 2026,
+        "train_start": "2023-01-01",
+        "train_end": "2025-12-31",
+        "strategy": "Breakout_55_20",
+        "training_Sharpe": 1.03226887945729
+      }
+    ]
+  }
+}

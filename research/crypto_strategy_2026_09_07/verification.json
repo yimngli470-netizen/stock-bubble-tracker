@@ -1,0 +1,8 @@
+{
+  "synthetic_timing": true,
+  "buy_hold_accounting": true,
+  "fractional_rebalancing": true,
+  "cash_accounting": true,
+  "signal_prefix_invariance": true,
+  "return_prefix_invariance": true
+}

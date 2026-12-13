@@ -1,0 +1,18 @@
+{
+  "BTC": {
+    "start": "2014-09-17",
+    "end": "2026-09-06",
+    "rows": 4373,
+    "sha256": "843ca8caf41cf5ce55395d30fb134b53d05c056f84fa248ec740a0b0433cd6f8",
+    "overlap": 503,
+    "max_site_close_difference": 0.0
+  },
+  "ETH": {
+    "start": "2017-11-09",
+    "end": "2026-09-06",
+    "rows": 3224,
+    "sha256": "586558955ff08a3912c3f91b39bf8acdd4c5e4bd758849fc5331b1df4bd99e91",
+    "overlap": 503,
+    "max_site_close_difference": 0.0
+  }
+}

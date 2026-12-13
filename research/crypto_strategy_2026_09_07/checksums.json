@@ -1,0 +1,26 @@
+{
+  "inputs": {
+    "site_BTC.json": "a13ea263951690dc67a43db5c26d915b4b90f9b1e9f650815bd1789f961e65dd",
+    "site_ETH.json": "15ce5f522866301c1a9f3c0da8ad5240f1fd3435bc0a642930b31c60f897df6b",
+    "yahoo_BTC_daily.json": "843ca8caf41cf5ce55395d30fb134b53d05c056f84fa248ec740a0b0433cd6f8",
+    "yahoo_ETH_daily.json": "586558955ff08a3912c3f91b39bf8acdd4c5e4bd758849fc5331b1df4bd99e91"
+  },
+  "shared_results": {
+    "annual.csv": "40abb8768fb60ca615f3f3ea842549e9191e7af79318c8f39950c9322b6e8bcd",
+    "bootstrap.json": "ab1a404a293c8c181aed6437cc1c0e731a0c91c8d7aa9c88db26a1b13ac0fae5",
+    "data_audit.json": "1319c5bb67754b75cb9ef189580e3b6ec1c4008f4c6e35008377af5a18e340f8",
+    "stress.csv": "57ee40cd0f5907b2c6cc83ca18a9289d830d8fb10304f9e85dca05f62f209e07",
+    "subperiods.csv": "9b78b1d50c3cdb076dc450b799982373bd5717a0159b514286aa9c642330f33b",
+    "summary.csv": "afdf8d364f32a387661d568620b327c79a20afc6551adccd61a681a14bba617a",
+    "verification.json": "c05cad351596fe6a43de2614c9149427f0234cd3347af16ee1646521fb149042",
+    "walkforward_choices.json": "96d5494886dd36a98b947e7a2f4f1d4bae2959e5398f3a0a9abd51dde787a2de"
+  },
+  "local_results": {
+    "data/BTC_daily.csv": "8f6af64ac782a59c3298245661558c76e7e4e02eb228a541331c6232c6f4ebdd",
+    "data/ETH_daily.csv": "238d058c44b0e770cedcbce48efbb1f936701a15c2340750bf7d97c8208485b4",
+    "BTC_daily_returns.csv": "58302a3407cb89e89cf006e1cb3ad490c1e4d9f42659bdb487a1a1971be24569",
+    "ETH_daily_returns.csv": "0c285c970c87e47724f53ac86f3acf4abbc5d1be87707de99046837e36d29bb5",
+    "BTC_signals.csv": "0ca0bbc9192b21214e3bad674cc82d8e3865359594bccca03d3467281e5b7bf5",
+    "ETH_signals.csv": "1956ffe7d1b5406cbb51b27b8693e9a7d1905022eebc89dbeb0488132a382f75"
+  }
+}

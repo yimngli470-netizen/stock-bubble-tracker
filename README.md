@@ -11,6 +11,10 @@ docker compose logs -f worker
 
 Open [localhost:8080](http://localhost:8080). Original sentiment, valuation and crypto charts remain at `/market`.
 
+## Research
+
+The [research index](research/README.md) traces the BTC and ETH signals to their original study, summarizes the [September comparison](research/crypto_strategy_2026_09_07/README.md), and links each decision to the code it affects. Research runs separately from the dashboard, collectors and alerts.
+
 ## Fresh Data
 
 Market data is collected at **08:30 America/New_York (05:30 Pacific)** on NYSE trading days, one hour before the open, using the previous trading session. Failure-only retries at 08:50 and 09:10 New York fetch only missing/stale/failed feeds. Holidays and weekends are skipped. Daily legacy market charts refresh with the main premarket run, with historical price requests explicitly bounded to the previous session.

@@ -9,3 +9,10 @@ test-results/
 # Personal portfolio assessments — kept local, not published to this public repo
 docs/portfolio-allocation-policy-2026-09-13.md
 docs/qqq-index-assessment-2026-09-12.md
+
+# Keep raw snapshots, detailed trading paths and local archives off GitHub.
+/research/**/data/
+/research/**/*_daily_returns.csv
+/research/**/*_signals.csv
+/research/**/run_log.txt
+/research/**/*.zip
