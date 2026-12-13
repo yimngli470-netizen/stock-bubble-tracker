@@ -9,7 +9,7 @@ from psycopg.types.json import Jsonb
 
 from app import notify
 from app.db import fetch_all, fetch_one, get_conn
-from app.market_feeds import completed_sessions
+from app.market_feeds import CAPE_ALLOWED_LAG, completed_sessions
 from app.collection_schedule import market_collection_window
 
 RULE_VERSION = "market-conditions-v1"
@@ -34,7 +34,7 @@ METRICS = {
     "vix_ratio": ("VIX / VIX3M", "ratio", "overheat", 0),
     "sp500_forward_pe": ("S&P 500 FY1 P/E", "x", "valuation", 2),
     "sp500_trailing_pe": ("S&P 500 trailing P/E", "x", "valuation", 2),
-    "sp500_cape": ("S&P 500 daily CAPE", "x", "valuation", 2),
+    "sp500_cape": ("S&P 500 daily CAPE", "x", "valuation", CAPE_ALLOWED_LAG),
 }
 
 

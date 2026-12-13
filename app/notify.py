@@ -15,6 +15,8 @@ from __future__ import annotations
 import logging
 import os
 
+from app.crypto import execution_dates, signal_weight
+
 LOGGER = logging.getLogger(__name__)
 
 TOPIC_ARN = os.getenv("SNS_TOPIC_ARN", "").strip()
@@ -56,43 +58,29 @@ def publish(subject: str, body: str) -> bool:
 def format_signal(row: dict) -> tuple[str, str]:
     """Build the (subject, body) for one regime crossing."""
     asset = row["asset"].replace("-USD", "")
-    to_long = row["regime"] == "LONG"
-    action = "BUY / go long" if to_long else "SELL / move to cash"
-    arrow = "closed ABOVE" if to_long else "closed BELOW"
-
-    subject = f"{asset} {'BUY' if to_long else 'SELL'} signal — {row['date']}"
+    execution, first_return = execution_dates(row["date"])
+    subject = f"{asset} trend changed to {row['regime']} — {row['date']}"
 
     def num(v, fmt="{:,.0f}"):
         return fmt.format(v) if isinstance(v, (int, float)) else "n/a"
 
-    weight = row.get("overlay_weight_pct")
-    body = f"""{asset} regime change: {row['prev']} -> {row['regime']}
-
-ACTION: {action}
-
-The UTC daily close for {row['date']} {arrow} its {row['ma_n']}-day moving average.
+    weight = signal_weight(row)
+    size = f"{weight:.1f}%" if weight is not None else "unavailable"
+    body = f"""{asset} trend changed from {row['prev']} to {row['regime']} at the {row['date']} UTC close.
 
   close        ${num(row['close'])}
   MA{row['ma_n']:<10} ${num(row['ma_value'])}
   distance     {num(row.get('deviation_pct'), '{:+.2f}')}%
   20d vol      {num(row.get('vol_20_pct'), '{:.0f}')}%
-  size (vol overlay) {num(weight, '{:.0f}')}% of full position
+  optional model weight at the next close  {size}
 
-HOW TO ACT
-  Execute at the NEXT daily close — that is the backtested convention, and it is
-  what the out-of-sample record is based on. Do not chase this intraday.
-  You have roughly one day of slack: acting at t+2 costs ~0.07-0.14 Sharpe,
-  t+3 or later gives back most of the edge.
+The simulation changes position at the {execution} UTC close. The previous
+position earns the move up to that close. The first return using the new
+position ends at the {first_return} UTC close.
 
-REMINDERS
-  - The MA cross IS the exit. Do not add a stop-loss or a profit target; both
-    were tested and both made the strategy worse.
-  - Most individual trades lose a little. The record depends on a handful of
-    long holds, so skipping a signal after a run of whipsaws is the reliable
-    way to turn this into a losing strategy.
-  - Taxable account: sales can realize gains or losses. Short- versus long-term
-    treatment depends on each actual tax lot's holding period.
+Two earlier backtests counted a price move before the simulated trade.
+See https://github.com/yimngli470-netizen/stock-bubble-tracker/tree/main/research/crypto_ta_lab#execution-timing
 
-Research only — not investment advice.
+Research signal only. No trade has been placed.
 """
     return subject, body

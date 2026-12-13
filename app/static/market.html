@@ -399,6 +399,37 @@
       .hero-chart canvas {
         max-height: 170px;
       }
+      .crypto-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr));
+        gap: 16px;
+      }
+      .crypto-grid .card { min-width: 0; padding: 18px; }
+      .crypto-grid .card-head { flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
+      .crypto-grid .card-title { gap: 6px; font-weight: 600; }
+      .crypto-grid .line { height: 200px; }
+      .crypto-grid canvas { max-height: none; }
+      .crypto-grid .meta, .crypto-note { line-height: 1.55; }
+      .crypto-grid .value { font-variant-numeric: tabular-nums; }
+      .crypto-model { margin: 16px 0; border-top: 1px solid #dce3df; }
+      .crypto-model > div {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 4px 12px;
+        padding: 10px 0;
+        border-bottom: 1px solid #dce3df;
+        font-size: .9rem;
+      }
+      .crypto-model dd { margin: 0; font-weight: 650; font-variant-numeric: tabular-nums; }
+      .crypto-model time { display: block; color: var(--muted); font-size: .8rem; }
+      .crypto-state { color: #22554a; background: #e6f2ed; padding: 4px 9px; border-radius: 5px; font-size: .8rem; }
+      .crypto-stale { color: #89461d; background: #fff1dd; padding: 8px 12px; border-radius: 4px; }
+      .crypto-note { color: var(--muted); margin-top: 18px; font-size: .91rem; }
+      .crypto-note h2 { margin: 0; color: var(--text); font-size: 1.06rem; }
+      .crypto-note p { margin: 6px 0; }
+      .crypto-note a { color: #165e55; }
     </style>
   </head>
   <body>
@@ -664,7 +695,7 @@
         disconnect:
           "Experimental valuation and macro proxies. Not a cash-flow valuation, crash probability, or allocation rule.",
         crypto:
-          "Legacy BTC/ETH trend research. Separate from the unvalidated equity allocation policy; tax treatment depends on actual holdings and lots.",
+          "BTC and ETH signals use completed UTC days. The simulation changes position one close later. No trades are placed.",
       };
       let currentPage = location.hash === "#disconnect" ? "disconnect" : (location.hash === "#crypto" ? "crypto" : "euphoria");
       const pageButtons = document.querySelectorAll("[data-page]");
@@ -759,8 +790,12 @@
         // Fetch in parallel — these were sequential, which over the tunnel meant
         // three round trips of dead time and a correspondingly wider race window.
         const [latest, ...histResults] = await Promise.all([
-          fetch("/crypto").then((r) => r.json()),
-          ...assets.map((a) => fetch(`/crypto/history/${a}`).then((r) => (r.ok ? r.json() : []))),
+          fetch("/crypto", { cache: "no-store" }).then((r) => {
+            if (!r.ok) throw new Error("Crypto observations unavailable");
+            return r.json();
+          }),
+          ...assets.map((a) => fetch(`/crypto/history/${a}`, { cache: "no-store" })
+            .then((r) => (r.ok ? r.json() : [])).catch(() => [])),
         ]);
         if (isStale(seq, pageAtStart)) return;
         const histories = {};
@@ -768,25 +803,37 @@
         Object.keys(chartInstances).forEach((id) => { chartInstances[id].destroy(); delete chartInstances[id]; });
 
         const strategyNote = `
-          <div style="margin-bottom:16px;">
-            <div class="card-head"><div class="card-title">Legacy trend rule</div></div>
-            <div class="meta" style="line-height:1.6;">
-              <b>Hold while daily close &gt; slow MA (BTC 120-day, ETH 130-day); move to cash on the cross below; act at the next daily close.</b>
-              Optional sizing: weight = min(100%, 50% / 20d-vol). Validation artifacts are not available in this dashboard.
-              <b>Taxable-account warning:</b> a sale can realize a gain or loss; short- versus long-term treatment depends on the actual lot's holding period.
-              This rule does not validate an equity allocation strategy. Research only.
-            </div>
-          </div>`;
+          <section class="card crypto-note">
+            <h2>How to read the model</h2>
+            <p>A close above the daily average signals LONG. At or below the average, the signal is CASH.
+            BTC uses 120 days and ETH uses 130. The optional weight caps exposure at 100% and scales it
+            by 50% divided by annualized 20-day volatility. CASH always has zero exposure.</p>
+            <p>A Monday signal changes the simulated position at Tuesday’s close.
+            The previous position earns the move through Tuesday. The new position first earns the move ending Wednesday.</p>
+            <p><strong>Research caveat.</strong> Two August backtests credited a day of returns too early.
+            The September comparison used next-close timing and found no reliable advantage from adding indicators.
+            All results are historical simulations, before tax.</p>
+            <a href="https://github.com/yimngli470-netizen/stock-bubble-tracker/tree/main/research/crypto_ta_lab#execution-timing" rel="noreferrer" target="_blank">Timing review</a>
+            &nbsp;·&nbsp; <a href="https://github.com/yimngli470-netizen/stock-bubble-tracker/blob/main/research/crypto_strategy_2026_09_07/REPORT.md" rel="noreferrer" target="_blank">September study</a>
+          </section>`;
+
+        function position(regime, weight) {
+          if (regime === "CASH") return "CASH · 0%";
+          if (regime !== "LONG") return "Unavailable";
+          return "LONG · " + (formatFixed(weight, 1, "%") ?? "Weight unavailable");
+        }
 
         const cardHtml = (a) => {
           const row = latest[a];
           if (!row) return `<div class="card"><div class="card-title">${cryptoNames[a]}</div><div class="meta">No data yet — worker hasn't run.</div></div>`;
-          const isLong = row.regime === "LONG";
-          const badge = `<span style="display:inline-block;padding:3px 12px;border-radius:12px;font-weight:700;font-size:13px;color:#fff;background:${isLong ? "#1d8f4f" : "#64748b"};">${isLong ? "LONG — hold" : "CASH — stand aside"}</span>`;
+          const signal = ["CASH", "LONG"].includes(row.regime) ? row.regime : "Unavailable";
+          const badge = `<span class="crypto-state">Signal · ${signal}</span>`;
           const hist = histories[a];
           let lastCross = null;
           for (let i = hist.length - 1; i > 0; i--) {
-            if (hist[i].regime !== hist[i - 1].regime) { lastCross = hist[i]; break; }
+            if (hist[i].date <= row.date && hist[i].ma_n === row.ma_n && hist[i-1].ma_n === row.ma_n &&
+                Date.parse(hist[i].date) - Date.parse(hist[i-1].date) === 86400000 &&
+                hist[i].regime !== hist[i - 1].regime) { lastCross = hist[i]; break; }
           }
           return `
             <div class="card">
@@ -794,27 +841,34 @@
                 <div class="card-title">${cryptoNames[a]} <span style="color:#94a3b8;font-weight:400;">${a}</span></div>
                 ${badge}
               </div>
+              ${row.stale ? `<p class="crypto-stale" role="status">Delayed data. Expected the ${row.expected_date} UTC close. Showing the last available observation.</p>` : ""}
               <div class="value">${hasNumber(row.close) ? "$" + Number(row.close).toLocaleString(undefined, { maximumFractionDigits: 0 }) : "No data"}</div>
               <div class="meta">
+                ${row.date} UTC close ·
                 MA${row.ma_n ?? "?"} ${hasNumber(row.ma_value) ? "$" + Number(row.ma_value).toLocaleString(undefined, { maximumFractionDigits: 0 }) : "No data"}
                 · distance <b>${formatFixed(row.deviation_pct, 1, "%") ?? "No data"}</b>
                 · 20d vol ${hasNumber(row.vol_20_pct) ? Number(row.vol_20_pct).toFixed(0) + "%" : "—"}
-                · overlay weight ${hasNumber(row.overlay_weight_pct) ? Number(row.overlay_weight_pct).toFixed(0) + "%" : "—"}<br>
-                ${lastCross ? `Last signal: <b>${lastCross.regime === "LONG" ? "BUY" : "SELL"}</b> on ${lastCross.date}` : "No regime change in stored history"}
-                · as of ${row.date}
               </div>
-              <div class="line" style="height:220px;">
+              <dl class="crypto-model">
+                <div><dt>Model position after close<time>${row.date} UTC</time></dt>
+                  <dd>${position(row.position_at_close, row.position_weight_pct)}</dd></div>
+                <div><dt>Signal target at next close<time>${row.execution_close} UTC</time></dt>
+                  <dd>${position(row.regime, row.overlay_weight_pct)}</dd></div>
+              </dl>
+              <div class="meta">First return using this target ends ${row.first_return_close} UTC.
+                ${lastCross ? `Last signal change on ${lastCross.date}.` : ""}</div>
+              <div class="line">
                 <canvas id="chart-crypto-${a}"></canvas>
               </div>
             </div>`;
         };
 
-        cards.innerHTML = strategyNote + `<div class="grid">${assets.map(cardHtml).join("")}</div>`;
+        cards.innerHTML = `<div class="crypto-grid">${assets.map(cardHtml).join("")}</div>` + strategyNote;
         for (const a of assets) {
-          const rows = cryptoRange(histories[a]);
+          const rows = cryptoRange(histories[a].filter((x) => x.date <= latest[a]?.date));
           createDualChart(`chart-crypto-${a}`, rows.map((x) => x.date),
             { label: "Close", values: rows.map((x) => hasNumber(x.close) ? Number(x.close) : null) },
-            { label: `MA${latest[a]?.ma_n ?? ""}`, values: rows.map((x) => hasNumber(x.ma_value) ? Number(x.ma_value) : null) });
+            { label: `MA${latest[a]?.ma_n ?? ""}`, values: rows.map((x) => x.ma_n === latest[a]?.ma_n && hasNumber(x.ma_value) ? Number(x.ma_value) : null) });
         }
         if (!isStale(seq, pageAtStart)) status.textContent = `Last refresh: ${new Date().toLocaleString()}`;
       }
@@ -1252,6 +1306,7 @@
           // the newest attempt write the error banner.
           if (isStale(seq, pageAtStart)) return;
           console.error("render failed:", err);
+          if (pageAtStart === "crypto") cards.replaceChildren();
           status.textContent = "Data temporarily unavailable — retrying automatically.";
         } finally {
           if (seq === renderSeq) renderInFlight = false;

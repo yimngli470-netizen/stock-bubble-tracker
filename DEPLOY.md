@@ -107,10 +107,11 @@ instance without a restore starts with a week of data and empty history charts.
 ## Crypto signal email alerts
 
 An email goes out whenever the completed UTC daily close crosses an asset's slow
-MA (BTC 120, ETH 130). `run_crypto` already evaluates only completed UTC bars and
-the worker collects at 00:30 UTC daily (retry at 01:30 UTC if needed), after the
-UTC day closing — comfortably inside the ~1 day of execution slack the strategy
-research allows.
+MA (BTC 120, ETH 130). The worker collects completed bars at 00:30 UTC daily
+and retries at 01:30 UTC if needed. The dashboard marks a missing close as delayed
+after the first scheduled collection. Alerts identify the simulated execution
+close and the first return earned after that close. See the
+[timing review](research/crypto_ta_lab/README.md#execution-timing).
 
 | | |
 |---|---|

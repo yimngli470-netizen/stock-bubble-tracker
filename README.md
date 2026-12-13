@@ -15,6 +15,8 @@ Open [localhost:8080](http://localhost:8080). Original sentiment, valuation and 
 
 The [research index](research/README.md) traces the BTC and ETH signals to their original study, summarizes the [September comparison](research/crypto_strategy_2026_09_07/README.md), and links each decision to the code it affects. Research runs separately from the dashboard, collectors and alerts.
 
+On [the crypto page](http://localhost:8080/market#crypto), the last completed UTC close sets a target for the following close. The position shown at the last close comes from the preceding day's signal. It is unknown if that signal is missing or uses a different moving average. CASH has zero exposure. The first return for a new position ends two closes after its signal. See the [timing review](research/crypto_ta_lab/README.md#execution-timing) for limitations of the August results.
+
 ## Fresh Data
 
 Market data is collected at **08:30 America/New_York (05:30 Pacific)** on NYSE trading days, one hour before the open, using the previous trading session. Failure-only retries at 08:50 and 09:10 New York fetch only missing/stale/failed feeds. Holidays and weekends are skipped. Daily legacy market charts refresh with the main premarket run, with historical price requests explicitly bounded to the previous session.
@@ -29,11 +31,11 @@ Only lightweight worker heartbeats and email retries run every 30 minutes; they 
 | VIX and VIX / VIX3M | Cboe indexes through Yahoo Finance | Aligned completed session |
 | Five-session equity put/call mean | Cboe daily statistics | Five consecutive sessions; one session publication lag allowed |
 | S&P 500 trailing and FY1 P/E | State Street SPY index characteristics | Explicit issuer date; two sessions allowed |
-| Daily CAPE | Multpl daily table | Actual table date, not month-start; two sessions allowed |
+| Daily CAPE | Multpl daily table, then [BuyHoldTime](https://buyholdtime.com/en/indicators/shiller-pe-ratio) | Explicit observation date, up to two completed NYSE sessions of lag |
 
 The scheduled evaluation uses the previous completed NYSE session. These are daily closing observations, not real-time ticks. Dashboard freshness follows the premarket deadline: a newly closed session is not due until the next trading day's premarket check. Source dates and fetch times are separate. Provider failures are visible; undated values do not silently replace missing data.
 
-FY1 is forecast fiscal-year earnings, not next-twelve-month earnings. Daily CAPE updates the price component; its ten-year inflation-adjusted earnings denominator is intrinsically slow. FINRA margin debt is monthly; GDP and corporate profits are quarterly. These remain historical context, not fast-alert inputs.
+FY1 uses forecast fiscal-year earnings. Daily CAPE updates the price component of a ten-year inflation-adjusted earnings measure. If Multpl is unavailable or outside the permitted window, the backup uses earnings as first published. Values can differ between sources. The monitor shows the actual provider and date, and rejects stale, future or undated readings from either source. Monthly FINRA margin debt and quarterly GDP and corporate profits remain historical context outside the fast alerts.
 
 ## Alert Rules
 

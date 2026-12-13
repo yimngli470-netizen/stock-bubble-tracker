@@ -1,9 +1,13 @@
 from datetime import date, datetime, timezone
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+
+from requests import ConnectionError
 
 from app import notify
-from app.market_feeds import completed_sessions, parse_daily_cape, parse_issuer_valuation, collect_options, save_observations
+from app.market_feeds import (CAPE_BACKUP_URL, CAPE_URL, collect_cape, completed_sessions,
+                              parse_backup_cape, parse_daily_cape, parse_issuer_valuation,
+                              collect_options, save_observations)
 from app.market_monitor import confirmed_transition, evaluate_conditions, input_record
 
 
@@ -38,6 +42,41 @@ class MarketMonitorTests(unittest.TestCase):
     def test_missing_cape_rejected(self):
         with self.assertRaises(ValueError):
             parse_daily_cape('<table><tr><td>Undated</td><td>40</td></tr></table>')
+
+    def test_backup_reads_only_explicit_dated_cape(self):
+        html = '<h1>Updated Dec 13, 2026</h1><p>The S&amp;P 500 CAPE is 36.5 as of Dec 11, 2026. Other figures follow.</p>'
+        self.assertEqual(parse_backup_cape(html), (date(2026, 12, 11), 36.5))
+        for bad in ('<p>Updated Dec 11, 2026. CAPE today 36.5</p>', html.replace('36.5', '0'),
+                    html.replace('CAPE', 'P/E'), html.replace('36.5', 'nan')):
+            with self.assertRaises(ValueError):
+                parse_backup_cape(bad)
+
+    @patch('app.market_feeds.save_observations')
+    @patch('app.market_feeds.requests.get')
+    def test_cape_backup_only_on_failure_or_expired_data(self, fetch, save):
+        now = datetime(2026, 12, 13, 9, tzinfo=timezone.utc)
+        good = '<table><tr><td>Dec 9, 2026</td><td>36.8</td></tr></table>'
+        backup = '<p>The S&amp;P 500 CAPE is 36.5 as of Dec 11, 2026.</p>'
+        fetch.return_value = Mock(text=good)
+        self.assertEqual(collect_cape(now), date(2026, 12, 9))
+        self.assertEqual(fetch.call_count, 1)
+        self.assertEqual(save.call_args.args[3], CAPE_URL)
+        for failure in [ConnectionError(), Mock(text=good.replace('Dec 9', 'Dec 8')), Mock(text='moved')]:
+            save.reset_mock()
+            fetch.side_effect = [failure, Mock(text=backup)]
+            self.assertEqual(collect_cape(now), date(2026, 12, 11))
+            save.assert_called_once_with({'sp500_cape':36.5}, date(2026, 12, 11),
+                                         'BuyHoldTime as-recorded CAPE (backup)', CAPE_BACKUP_URL, now)
+
+    @patch('app.market_feeds.save_observations')
+    @patch('app.market_feeds.requests.get')
+    def test_invalid_backup_cannot_create_freshness(self, fetch, save):
+        now = datetime(2026, 12, 13, 9, tzinfo=timezone.utc)
+        for day in ('Dec 8', 'Dec 12', 'Dec 14'):
+            fetch.side_effect = [ConnectionError(), Mock(text=f'<p>The S&amp;P 500 CAPE is 36.5 as of {day}, 2026.</p>')]
+            with self.assertRaisesRegex(ValueError, 'Neither CAPE source'):
+                collect_cape(now)
+        save.assert_not_called()
 
     def test_calendar_holiday_and_partial_session(self):
         self.assertEqual(completed_sessions(datetime(2026, 9, 7, 22, tzinfo=timezone.utc))[-1], date(2026, 9, 4))

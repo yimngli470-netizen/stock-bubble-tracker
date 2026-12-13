@@ -21,7 +21,12 @@
     <section id="quality"><div class="section-heading"><h2>Data freshness</h2><span>Completed sessions, not live quotes</span></div><div class="table-scroll"><table><thead><tr><th>Signal</th><th>Value</th><th>Source date</th><th>Freshness</th><th>Retrieved</th><th>Source</th></tr></thead><tbody id="inputs"></tbody></table></div></section>
     <section><div class="section-heading"><h2>Collection health</h2><span>Market data: 5:30 a.m. Pacific, trading days</span></div><div id="feeds" class="feed-list"></div></section>
     <section><div class="section-heading"><h2>Email activity</h2><span id="email-state">Checking configuration</span></div><p class="note">Alerts on confirmed entry and exit, not every refresh. Submitted means Amazon SNS accepted the message; inbox delivery is not verified.</p><div id="alerts"></div></section>
-    <section class="scope"><h2>What these flags mean</h2><p>These are experimental condition thresholds, not calibrated crash probabilities or buy/sell instructions. Expensive markets can remain expensive for years. An overheating flag can disappear during a selloff; that does not make the market safe.</p><p>FINRA margin debt and quarterly economic data remain in the historical charts, outside the fast alerts. Daily CAPE updates the price component of a ten-year earnings measure; FY1 P/E uses forecast fiscal-year earnings. Neither is a daily update to realized company profits.</p></section>
+    <section class="scope">
+      <h2>What these flags mean</h2>
+      <p>The flags use experimental thresholds. They do not estimate crash probabilities or tell you when to trade. Expensive markets can remain expensive for years. An overheating flag can disappear during a selloff while risks remain high.</p>
+      <p>Daily CAPE compares prices with ten years of inflation-adjusted earnings. When Multpl lacks a recent reading, the monitor uses BuyHoldTime’s dated CAPE. It uses earnings as first published, so values can differ. The table above names the source for each reading.</p>
+      <p>FY1 P/E uses forecast fiscal-year earnings. FINRA margin debt and quarterly economic data remain in the historical charts, outside the fast alerts.</p>
+    </section>
   </main>
   <footer><span id="version">Market conditions</span><span>No automatic trades</span></footer>
 </body>

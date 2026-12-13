@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Response
@@ -13,6 +14,7 @@ from app.composite import (
     latest_values,
     quadrant,
 )
+from app.crypto import signal_weight, snapshot
 from app.db import fetch_all, init_tables
 from app.market_monitor import monitor_snapshot
 
@@ -117,12 +119,15 @@ CRYPTO_ASSETS = {"BTC-USD", "ETH-USD"}
 
 
 @app.get("/crypto")
-def crypto_latest() -> dict:
+def crypto_latest(response: Response) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    now = datetime.now(timezone.utc)
     out = {}
     for asset in sorted(CRYPTO_ASSETS):
         rows = fetch_all(
-            "SELECT * FROM track_crypto WHERE asset = %s ORDER BY date DESC LIMIT 1", (asset,))
-        out[asset] = rows[0] if rows else None
+            "SELECT * FROM track_crypto WHERE asset = %s AND date < %s ORDER BY date DESC LIMIT 2",
+            (asset, now.date()))
+        out[asset] = snapshot(rows, now)
     return out
 
 
@@ -130,8 +135,10 @@ def crypto_latest() -> dict:
 def crypto_history(asset: str) -> list[dict]:
     if asset not in CRYPTO_ASSETS:
         raise HTTPException(status_code=404, detail="Unknown asset")
-    return fetch_all(
-        "SELECT * FROM track_crypto WHERE asset = %s ORDER BY date ASC", (asset,))
+    rows = fetch_all(
+        "SELECT * FROM track_crypto WHERE asset = %s AND date < %s ORDER BY date ASC",
+        (asset, datetime.now(timezone.utc).date()))
+    return [{**row, "overlay_weight_pct": signal_weight(row)} for row in rows]
 
 
 @app.get("/latest")

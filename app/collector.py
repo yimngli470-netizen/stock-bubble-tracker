@@ -929,19 +929,14 @@ def run_fundamentals(run_date: datetime | None = None, *, refresh_market: bool =
 
 
 # --- Crypto regime (BTC/ETH slow-MA trend filter + vol) ------------------------
-# Strategy source: crypto-ta-lab walk-forward validation (2026-07-07): hold while
-# the daily close is above its slow MA, exit on the cross below; optional sizing
-# min(1, 50%/vol20).
+# Each row is a signal at the end of a UTC day. The simulated position changes
+# at the following close. See app/crypto.py and research/crypto_ta_lab/README.md.
 # Full-upsert style like run_margin_debt: every live run recomputes and upserts
 # ~13 months of daily rows (crypto trades 7 days/week — its calendar is NOT the
 # NDX trading calendar, so it stays out of the per-date backfill machinery).
 #
-# 2026-08-22 — the MA length is PER-ASSET. ETH ran on MA120 only because it was
-# inherited from BTC; MA120 sits at the 17-30th percentile of ETH's own MA family
-# (the "ETH valley" the 2026-07-06 sweep had already documented). Over the blind
-# years MA130 returned Sharpe 0.98 / MDD -53% against MA120's 0.75 / -71%, and
-# beat it in 6/6 start-date windows. Keep this a dict — a single shared constant
-# is what let the mis-transfer happen in the first place.
+# Keep horizons per asset. The August comparison used an earlier execution
+# convention and cannot substantiate next-close performance.
 CRYPTO_MA_N = {"BTC-USD": 120, "ETH-USD": 130}
 CRYPTO_ASSETS = tuple(CRYPTO_MA_N)
 CRYPTO_VOL_N = 20
@@ -952,8 +947,8 @@ def run_crypto(run_date: datetime | None = None) -> None:
     if run_date:
         return  # full-history upsert on every live run; per-date backfill unnecessary
 
-    today = datetime.now().date()
-    start = today - timedelta(days=560)   # slow-MA warmup + ~13 months of chart rows
+    utc_today = datetime.now(timezone.utc).date()
+    start = utc_today - timedelta(days=560)   # slow-MA warmup + ~13 months of chart rows
     query = """
         INSERT INTO track_crypto (date, asset, close, ma_value, ma_n, deviation_pct,
                                   vol_20_pct, regime, overlay_weight_pct)
@@ -970,15 +965,12 @@ def run_crypto(run_date: datetime | None = None) -> None:
 
     for asset in CRYPTO_ASSETS:
         ma_n = CRYPTO_MA_N[asset]
-        df = yf.Ticker(asset).history(start=start, end=today + timedelta(days=1))
+        df = yf.Ticker(asset).history(start=start, end=utc_today + timedelta(days=1))
         if df.empty:
             LOGGER.warning("No %s data available", asset)
             continue
         df = _drop_missing_market_values(df, "crypto", ["Close"])
-        # Crypto's UTC day is still in progress when the 13:00 PT run fires — that
-        # bar's "close" is just the current price and can flash a false MA cross.
-        # Judge on completed closes only (self-heals next run regardless).
-        utc_today = datetime.now(timezone.utc).date()
+        # The provider can include an in-progress candle. Only use completed days.
         df = df[[d.date() < utc_today for d in df.index]]
         if df.empty:
             continue
@@ -992,7 +984,8 @@ def run_crypto(run_date: datetime | None = None) -> None:
             c, m = float(closes.iloc[idx]), float(ma.iloc[idx])
             v = float(vol.iloc[idx]) if _has_finite_values([vol.iloc[idx]]) else None
             regime = "LONG" if c > m else "CASH"
-            weight = round(min(1.0, CRYPTO_TARGET_VOL / v) * 100, 1) if v else None
+            weight = 0.0 if regime == "CASH" else (
+                round(min(1.0, CRYPTO_TARGET_VOL / v) * 100, 1) if v else None)
             rows.append((df.index[idx].date(), asset, c, m, ma_n,
                          round((c - m) / m * 100, 2),
                          round(v * 100, 1) if v is not None else None,

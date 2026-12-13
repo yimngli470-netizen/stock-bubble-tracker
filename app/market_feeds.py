@@ -19,6 +19,8 @@ from app.collector import _fetch_put_call_ratios
 LOGGER = logging.getLogger(__name__)
 SSGA_URL = "https://www.ssga.com/us/en/intermediary/etfs/state-street-spdr-sp-500-etf-trust-spy"
 CAPE_URL = "https://www.multpl.com/shiller-pe/table/by-day"
+CAPE_BACKUP_URL = "https://buyholdtime.com/en/indicators/shiller-pe-ratio"
+CAPE_ALLOWED_LAG = 2
 
 
 @lru_cache(maxsize=16)
@@ -80,6 +82,21 @@ def parse_daily_cape(html: str) -> tuple[date, float]:
     if not points:
         raise ValueError("Dated CAPE rows missing")
     return max(points, key=lambda point: point[0])
+
+
+def parse_backup_cape(html: str) -> tuple[date, float]:
+    """Read the dated S&P 500 observation, never the page refresh date or a chart label."""
+    soup = BeautifulSoup(html, "html.parser")
+    for paragraph in soup.find_all("p"):
+        match = re.search(
+            r"\bThe S&P 500 CAPE is (\d+(?:\.\d+)?) as of ([A-Z][a-z]{2} \d{1,2}, \d{4})\.",
+            " ".join(paragraph.stripped_strings),
+        )
+        if match:
+            value = float(match.group(1))
+            if 0 < value < 200:
+                return datetime.strptime(match.group(2), "%b %d, %Y").date(), value
+    raise ValueError("Dated S&P 500 CAPE observation missing from backup")
 
 
 def save_observations(values: dict[str, float], observed: date, source: str, url: str, now: datetime) -> None:
@@ -158,11 +175,24 @@ def collect_options(now: datetime) -> date:
 
 
 def collect_cape(now: datetime) -> date:
-    response = requests.get(CAPE_URL, headers={"User-Agent": "Mozilla/5.0"}, timeout=25)
-    response.raise_for_status()
-    observed, value = parse_daily_cape(response.text)
-    save_observations({"sp500_cape": value}, observed, "Multpl daily CAPE", CAPE_URL, now)
-    return observed
+    recent = completed_sessions(now)[-(CAPE_ALLOWED_LAG + 1):]
+    sources = (
+        ("Multpl daily CAPE", CAPE_URL, parse_daily_cape),
+        ("BuyHoldTime as-recorded CAPE (backup)", CAPE_BACKUP_URL, parse_backup_cape),
+    )
+    for source, url, parse in sources:
+        try:
+            response = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=(5, 15))
+            response.raise_for_status()
+            observed, value = parse(response.text)
+            if observed not in recent:
+                raise ValueError(f"Observation {observed} outside allowed sessions")
+        except (requests.RequestException, ValueError) as exc:
+            LOGGER.warning("%s unavailable: %s", source, exc)
+            continue
+        save_observations({"sp500_cape": value}, observed, source, url, now)
+        return observed
+    raise ValueError("Neither CAPE source supplied an observation within the last three completed sessions")
 
 
 def run_market_feeds(feed_names: set[str] | None = None) -> None:
